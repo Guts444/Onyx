@@ -86,6 +86,15 @@ import {
   commitIfCurrentPlaybackRevision,
   LatestPlaybackOperationCoordinator,
 } from "./features/player/operations";
+import {
+  getGroupVisibilityKey,
+  getLegacyPlaylistPreferenceKey,
+  migrateHiddenGroupsStore,
+  removeHiddenGroupsForSource,
+  resolveHiddenGroups,
+  updateHiddenGroupsForKey,
+  type HiddenGroupsStore,
+} from "./features/playlist/groupVisibility";
 import { parseM3uInChunks } from "./features/playlist/m3u";
 import { createLocalM3uSourceIdentityAsync } from "./features/playlist/channelFactory";
 import { cancelPlaylistOperation, downloadPlaylistFromUrl } from "./features/playlist/remote";
@@ -250,22 +259,12 @@ function pushRecentId(recentIds: string[], channelId: string) {
   return nextIds;
 }
 
-function getPlaylistPreferenceKey(playlist: PlaylistImport | null) {
-  if (!playlist) {
-    return null;
-  }
-
-  return `library_${hashString(
-    `${playlist.name}\u0001${playlist.channels.length}\u0001${playlist.groups.join("\u0001")}`,
-  )}`;
-}
-
 function getEpgPlaylistScope(sourceId: string | null, playlist: PlaylistImport | null) {
   if (!playlist) {
     return null;
   }
 
-  return sourceId ?? getPlaylistPreferenceKey(playlist) ?? `playlist_${hashString(playlist.name)}`;
+  return sourceId ?? getLegacyPlaylistPreferenceKey(playlist) ?? `playlist_${hashString(playlist.name)}`;
 }
 
 function getUniqueReadyEpgSources(sources: EpgSource[], enabledOnly = false) {
@@ -348,7 +347,7 @@ function App() {
     reviveVodPositions,
   );
   const [hiddenGroupsByLibrary, setHiddenGroupsByLibrary, hiddenGroupsHydrated] =
-    usePersistentState<Record<string, string[]>>(GROUP_VISIBILITY_STORAGE_KEY, {});
+    usePersistentState<HiddenGroupsStore>(GROUP_VISIBILITY_STORAGE_KEY, {});
   const [collapsedGroupsByLibrary, setCollapsedGroupsByLibrary, collapsedGroupsHydrated] = usePersistentState<
     Record<string, boolean>
   >(COLLAPSED_GROUPS_STORAGE_KEY, {});
@@ -879,6 +878,43 @@ function App() {
     });
   }, [epgSecretsHydrated, epgSourcesHydrated, savedEpgMappingsHydrated, setSavedEpgMappings]);
 
+  useEffect(() => {
+    if (
+      !hiddenGroupsHydrated ||
+      !sourceLibraryIndexHydrated ||
+      !activeSourceIdHydrated ||
+      !playlistSnapshotHydrated
+    ) {
+      return;
+    }
+
+    const contextPlaylist = playlist ?? playlistSnapshot?.playlist ?? null;
+    const contextSourceId =
+      activeSourceId ??
+      (contextPlaylist !== null && playlistSnapshot?.playlist === contextPlaylist
+        ? playlistSnapshot.sourceId
+        : null);
+    const migrated = migrateHiddenGroupsStore(hiddenGroupsByLibrary, sourceLibraryIndex, {
+      sourceId: contextSourceId,
+      playlist: contextPlaylist,
+    });
+
+    if (migrated !== hiddenGroupsByLibrary) {
+      setHiddenGroupsByLibrary(migrated);
+    }
+  }, [
+    activeSourceId,
+    activeSourceIdHydrated,
+    hiddenGroupsByLibrary,
+    hiddenGroupsHydrated,
+    playlist,
+    playlistSnapshot,
+    playlistSnapshotHydrated,
+    setHiddenGroupsByLibrary,
+    sourceLibraryIndex,
+    sourceLibraryIndexHydrated,
+  ]);
+
 
   useEffect(() => {
     if (
@@ -1215,7 +1251,7 @@ function App() {
       importedPlaylist.channels.some((channel) => channel.id === migrated.preferredChannelId)
         ? migrated.preferredChannelId
         : importedPlaylist.channels[0]?.id ?? null;
-    const nextPlaylistPreferenceKey = getPlaylistPreferenceKey(importedPlaylist);
+    const nextPlaylistPreferenceKey = getGroupVisibilityKey(nextSourceId, importedPlaylist);
     const nextLibraryIndex = nextSourceId
       ? {
           ...migrated.sourceLibraryIndex,
@@ -2226,19 +2262,9 @@ function App() {
     setRecentIds((currentIds) =>
       currentIds.filter((channelId) => !trackedChannelIds.has(channelId)),
     );
-    setHiddenGroupsByLibrary((currentValue) => {
-      if (trackedPlaylistPreferenceKeys.length === 0) {
-        return currentValue;
-      }
-
-      const nextValue = { ...currentValue };
-
-      for (const preferenceKey of trackedPlaylistPreferenceKeys) {
-        delete nextValue[preferenceKey];
-      }
-
-      return nextValue;
-    });
+    setHiddenGroupsByLibrary((currentValue) =>
+      removeHiddenGroupsForSource(currentValue, sourceId, trackedPlaylistPreferenceKeys),
+    );
     setCollapsedGroupsByLibrary((currentValue) => {
       if (trackedPlaylistPreferenceKeys.length === 0 || !hasTrackedCollapsedGroups) {
         return currentValue;
@@ -2563,9 +2589,27 @@ function App() {
   }, [guideNowMs]);
   const guideWindowEndMs = guideWindowStartMs + GUIDE_VISIBLE_SLOT_COUNT * GUIDE_SLOT_MINUTES * 60 * 1000;
   const guideQueryEndMs = guideWindowEndMs + GUIDE_SLOT_MINUTES * 60 * 1000;
-  const playlistPreferenceKey = getPlaylistPreferenceKey(playlist);
-  const hiddenGroups = playlistPreferenceKey ? hiddenGroupsByLibrary[playlistPreferenceKey] ?? [] : [];
-  const hiddenGroupSet = useMemo(() => new Set(hiddenGroups), [hiddenGroups]);
+  const currentPlaylistSourceId =
+    activeSourceId ??
+    (playlist !== null && playlistSnapshot?.playlist === playlist
+      ? playlistSnapshot.sourceId
+      : null);
+  const playlistPreferenceKey = getGroupVisibilityKey(currentPlaylistSourceId, playlist);
+  const storedHiddenGroups = useMemo(
+    () =>
+      resolveHiddenGroups(
+        hiddenGroupsByLibrary,
+        currentPlaylistSourceId,
+        playlist,
+        sourceLibraryIndex,
+      ),
+    [currentPlaylistSourceId, hiddenGroupsByLibrary, playlist, sourceLibraryIndex],
+  );
+  const hiddenGroupSet = useMemo(() => new Set(storedHiddenGroups), [storedHiddenGroups]);
+  const hiddenGroups = useMemo(
+    () => allGroups.filter((group) => hiddenGroupSet.has(group)),
+    [allGroups, hiddenGroupSet],
+  );
   const favoriteIdSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const enabledGroups = useMemo(
     () => allGroups.filter((group) => !hiddenGroupSet.has(group)),
@@ -2705,12 +2749,22 @@ function App() {
       return;
     }
 
-    setHiddenGroupsByLibrary((currentValue) => ({
-      ...currentValue,
-      [playlistPreferenceKey]: [...new Set(nextHiddenGroups)].sort((left, right) =>
-        left.localeCompare(right),
+    const legacyKey = getLegacyPlaylistPreferenceKey(playlist);
+    const obsoleteKeys = [
+      ...(currentPlaylistSourceId
+        ? sourceLibraryIndex[currentPlaylistSourceId]?.playlistPreferenceKeys ?? []
+        : []),
+      ...(legacyKey ? [legacyKey] : []),
+    ];
+
+    setHiddenGroupsByLibrary((currentValue) =>
+      updateHiddenGroupsForKey(
+        currentValue,
+        playlistPreferenceKey,
+        nextHiddenGroups,
+        obsoleteKeys,
       ),
-    }));
+    );
   }
 
   function handleToggleGroup(group: string) {
@@ -2720,8 +2774,8 @@ function App() {
 
     updateHiddenGroups(
       hiddenGroupSet.has(group)
-        ? hiddenGroups.filter((hiddenGroup) => hiddenGroup !== group)
-        : [...hiddenGroups, group],
+        ? storedHiddenGroups.filter((hiddenGroup) => hiddenGroup !== group)
+        : [...storedHiddenGroups, group],
     );
   }
 
