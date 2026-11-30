@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.1 - 2026-11-30
+
+- **Live TV group visibility stays put across refreshes**: Hidden Live TV groups are now stored by stable source identity (and by filename for local M3U imports) instead of a hash of channel count and group list. Background playlist refreshes when a provider adds or removes channels no longer re-enable all groups, while genuinely new groups from a provider appear enabled. Existing saved hidden-group lists migrate automatically on launch and clean up orphaned legacy entries.
+
 ## v0.7.0 - 2026-11-08
 
 - **Stream recovery**: A stream that never opens, stops progressing, drops mid-playback, or ends cleanly on a live channel is now retried automatically with a visible status instead of freezing on the last frame. The waits grow to **3 s, 10 s, 30 s and 60 s** across five attempts, and a countdown ("Retrying in 42 s (4 of 5)") plus a **Retry now** button appears in the mini player and every player view; **Retry now** starts the current attempt at once without changing the ladder. Failures that arrive before any frame get a single retry, the ladder stops with a clear error and a working **Reload**, and changing channel, stopping, or switching source cancels a pending retry. Retried movies and episodes re-open at the position they reached.
