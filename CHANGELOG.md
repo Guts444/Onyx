@@ -3,6 +3,7 @@
 ## v0.7.1 - 2026-11-30
 
 - **Live TV group visibility stays put across refreshes**: Hidden Live TV groups are now stored by stable source identity (and by filename for local M3U imports) instead of a hash of channel count and group list. Background playlist refreshes when a provider adds or removes channels no longer re-enable all groups, while genuinely new groups from a provider appear enabled. Existing saved hidden-group lists migrate automatically on launch and clean up orphaned legacy entries.
+- **Dependency security updates**: Updated Rust dependencies (`cookie`, `quinn-udp`, `url`, `form_urlencoded`) to clear open RustSec advisories.
 
 ## v0.7.0 - 2026-11-08
 
