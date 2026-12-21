@@ -21,10 +21,10 @@ import { LatestPlaybackOperationCoordinator } from "./operations";
 import {
   PLAYBACK_FAILED_MESSAGE,
   PlaybackRecovery,
-  resumeStartPosition,
   type RecoveryResult,
   type RecoverySnapshot,
 } from "./recovery";
+import { buildLoadfileArgs, planMediaReload } from "./reload";
 
 export const DEFAULT_PLAYER_VOLUME = 72;
 const RECOVERY_TICK_MS = 1_000;
@@ -168,6 +168,12 @@ export function useMpvPlayer(
   const endFileGraceRef = useRef<number | null>(null);
   const retryInFlightRef = useRef(false);
   const lastPositionRef = useRef<number | null>(null);
+  const pausedRef = useRef(false);
+  const userPausedRef = useRef(false);
+  const desiredPausedRef = useRef<boolean | null>(null);
+  const vodCompletedRef = useRef(false);
+  const idleActiveRef = useRef(true);
+  const hasErrorRef = useRef(false);
   const [state, setState] = useState<MpvPlayerState>({
     environment: isNativeHost ? "tauri" : "browser",
     ready: false,
@@ -243,6 +249,10 @@ export function useMpvPlayer(
           };
         }
         if (next.phase === "failed") {
+          hasErrorRef.current = true;
+          idleActiveRef.current = true;
+          userPausedRef.current = false;
+          desiredPausedRef.current = null;
           return {
             ...currentState,
             recovery: next,
@@ -382,6 +392,7 @@ export function useMpvPlayer(
               break;
             case "idle-active":
               if (typeof event.data === "boolean" && !expectedStopRef.current) {
+                idleActiveRef.current = event.data;
                 setState((currentState) => ({
                   ...currentState,
                   idleActive: event.data,
@@ -428,6 +439,10 @@ export function useMpvPlayer(
                 const result = recoveryRef.current.endOfStream(performance.now());
                 applyRecovery(result);
                 if (media.kind === "vod" && result.snapshot.phase === "idle") {
+                  vodCompletedRef.current = true;
+                  userPausedRef.current = false;
+                  desiredPausedRef.current = null;
+                  idleActiveRef.current = true;
                   callbacksRef.current.onVodCompleted?.(media.id);
                   setState((currentState) => ({
                     ...currentState,
@@ -442,8 +457,25 @@ export function useMpvPlayer(
               break;
             case "pause":
               if (typeof event.data === "boolean") {
+                pausedRef.current = event.data;
+                if (!event.data) {
+                  userPausedRef.current = false;
+                }
                 applyRecovery(recoveryRef.current.pausedChanged(event.data, performance.now()));
-                setState((currentState) => ({ ...currentState, paused: event.data }));
+                setState((currentState) => ({
+                  ...currentState,
+                  paused: event.data,
+                  status:
+                    currentMediaRef.current?.kind === "vod" &&
+                    !currentState.loading &&
+                    !currentState.buffering &&
+                    !currentState.idleActive &&
+                    currentState.error === null
+                      ? event.data
+                        ? "Paused"
+                        : "Playing"
+                      : currentState.status,
+                }));
               }
               break;
             case "track-list":
@@ -488,6 +520,11 @@ export function useMpvPlayer(
             case "file-loaded":
               expectedStopRef.current = false;
               applyRecovery(recoveryRef.current.loaded(performance.now()));
+              if (desiredPausedRef.current !== null && pausedRef.current !== desiredPausedRef.current) {
+                // Re-enforce intended pause state once the new file is loaded,
+                // in case keep-open EOF pause raced the pre-loadfile command.
+                void setProperty("pause", desiredPausedRef.current).catch(() => undefined);
+              }
               if (!internalReloadRef.current) {
                 setState((currentState) => ({
                   ...currentState,
@@ -504,6 +541,10 @@ export function useMpvPlayer(
                 internalReloadRef.current = false;
                 break;
               }
+              const settledPaused = desiredPausedRef.current ?? pausedRef.current;
+              desiredPausedRef.current = null;
+              idleActiveRef.current = false;
+              hasErrorRef.current = false;
               if (
                 previousPhase === "loading" &&
                 firstFrameResult.snapshot.phase === "playing" &&
@@ -520,7 +561,13 @@ export function useMpvPlayer(
                 loading: false,
                 buffering: false,
                 error: null,
-                status: currentMediaRef.current?.kind === "vod" ? "Playing" : "Playing live stream",
+                paused: settledPaused,
+                status:
+                  currentMediaRef.current?.kind === "vod"
+                    ? settledPaused
+                      ? "Paused"
+                      : "Playing"
+                    : "Playing live stream",
               }));
               break;
             }
@@ -703,6 +750,7 @@ export function useMpvPlayer(
   interface LoadMediaOptions {
     startAt?: number | null;
     isRetry?: boolean;
+    paused?: boolean;
   }
 
   async function loadMedia(
@@ -712,7 +760,8 @@ export function useMpvPlayer(
   ) {
     if (!externalGuard()) return false;
     const operation = playbackOperationsRef.current.begin(externalGuard);
-    const { startAt = null, isRetry = false } = options;
+    const { startAt = null, isRetry = false, paused = false } = options;
+    const desiredPaused = media.kind === "vod" && !isRetry && paused === true;
     currentMediaRef.current = media;
 
     if (!isRetry) {
@@ -778,7 +827,13 @@ export function useMpvPlayer(
     userStoppedPlaybackRef.current = false;
     lastErrorLogRef.current = null;
     lastPositionRef.current = startAt ?? null;
-    if (!isRetry) longestDurationRef.current = null;
+    vodCompletedRef.current = false;
+    hasErrorRef.current = false;
+    idleActiveRef.current = false;
+    userPausedRef.current = desiredPaused;
+    desiredPausedRef.current = desiredPaused;
+    pausedRef.current = desiredPaused;
+    if (!isRetry) longestDurationRef.current = normalizeDurationHint(media.durationHint);
     internalReloadRef.current = false;
 
     setState((currentState) => ({
@@ -792,12 +847,12 @@ export function useMpvPlayer(
       videoHeight: null,
       videoFps: null,
       playbackMode: media.kind,
-      paused: false,
+      paused: desiredPaused,
       duration: isRetry ? currentState.duration : null,
       longestDuration: isRetry
         ? currentState.longestDuration
         : normalizeDurationHint(media.durationHint),
-      position: isRetry ? startAt : null,
+      position: isRetry ? startAt : startAt ?? null,
       subtitleTracks: [],
     }));
 
@@ -827,25 +882,17 @@ export function useMpvPlayer(
         }
         return false;
       }
-      // keep-open leaves pause=true at the end of the previous file; a retry
-      // must not start paused, or the watchdog sees a frozen "playing" stream.
-      // The recovery machine is told too: a missed pause event must not leave
-      // it believing a deliberately unpaused load is a user pause.
-      await setProperty("pause", false).catch(() => undefined);
-      applyRecovery(recoveryRef.current.pausedChanged(false, performance.now()));
+      // keep-open leaves pause=true at EOF and mpv preserves global pause across
+      // loads. Pass pause=no/yes in loadfile options AND sync the global property
+      // so both playing reloads and intentionally paused mid-title reloads stick.
+      await setProperty("pause", desiredPaused).catch(() => undefined);
+      applyRecovery(recoveryRef.current.pausedChanged(desiredPaused, performance.now()));
       ourLoadRef.current = true;
       expectedStopRef.current = true;
-      const args: (string | number)[] = [stream, "replace"];
-      if (typeof startAt === "number" && startAt >= 10) {
-        args.push(-1, `start=${Math.floor(startAt)}`);
-      }
+      const args = buildLoadfileArgs(stream, { startAt, paused: desiredPaused });
       const result = await playbackOperationsRef.current.run(operation, async () => {
         await command("loadfile", args);
-        // The unpause above can be undone before loadfile runs: a dropped VOD
-        // stream surfaces as EOF, and keep-open re-pauses a file sitting at
-        // its end. Once the new file replaces it, unpause again so a Reload
-        // resumes playing instead of opening paused.
-        await setProperty("pause", false).catch(() => undefined);
+        await setProperty("pause", desiredPaused).catch(() => undefined);
         return true;
       });
       return result === true;
@@ -884,6 +931,10 @@ export function useMpvPlayer(
     }
 
     userStoppedPlaybackRef.current = true;
+    userPausedRef.current = false;
+    desiredPausedRef.current = null;
+    vodCompletedRef.current = false;
+    idleActiveRef.current = true;
     clearEndFileGrace();
     expectedStopRef.current = false;
     applyRecovery(recoveryRef.current.cancel());
@@ -936,12 +987,17 @@ export function useMpvPlayer(
       return;
     }
 
-    const startAt = resumeStartPosition(
-      media.kind,
-      lastPositionRef.current,
-      longestDurationRef.current,
-    );
-    await loadMedia(media, () => true, { startAt });
+    const plan = planMediaReload({
+      kind: media.kind,
+      position: lastPositionRef.current,
+      duration: longestDurationRef.current,
+      userPaused: userPausedRef.current,
+      completed: vodCompletedRef.current,
+      failed: recoverySnapshotRef.current.phase === "failed" || hasErrorRef.current,
+      waitingForRetry: recoverySnapshotRef.current.phase === "waiting",
+      idleActive: idleActiveRef.current,
+    });
+    await loadMedia(media, () => true, { startAt: plan.startAt, paused: plan.paused });
   }
 
   async function toggleMute() {
@@ -962,8 +1018,16 @@ export function useMpvPlayer(
 
   async function togglePause() {
     if (!isNativeHost || !state.ready || state.playbackMode !== "vod") return;
+    if (vodCompletedRef.current) {
+      await reloadPlayback();
+      return;
+    }
+    const nextPaused = !pausedRef.current;
+    userPausedRef.current = nextPaused;
+    desiredPausedRef.current = null;
+    pausedRef.current = nextPaused;
     try {
-      await setProperty("pause", !state.paused);
+      await setProperty("pause", nextPaused);
     } catch (error) {
       setState((currentState) => ({
         ...currentState,
@@ -977,12 +1041,14 @@ export function useMpvPlayer(
     if (!isNativeHost || !state.ready || state.playbackMode !== "vod" || !Number.isFinite(seconds)) {
       return;
     }
+    vodCompletedRef.current = false;
     applyRecovery(recoveryRef.current.seek(performance.now()));
     await command("seek", [seconds, "relative+exact"]);
   }
 
   async function seekAbsolute(seconds: number) {
     if (!isNativeHost || !state.ready || state.playbackMode !== "vod") return;
+    vodCompletedRef.current = false;
     applyRecovery(recoveryRef.current.seek(performance.now()));
     await command("seek", [clampSeekPosition(seconds, state.duration), "absolute+exact"]);
   }

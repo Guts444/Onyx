@@ -2096,9 +2096,11 @@ function App() {
   async function handleReloadPlayback() {
     cancelStartupPlaybackRestore();
     const channel = selectedChannelIdRef.current
-      ? importedReferencesRef.current.playlistSnapshot?.playlist.channels.find(
+      ? channelsById.get(selectedChannelIdRef.current) ??
+        importedReferencesRef.current.playlistSnapshot?.playlist.channels.find(
           (candidate) => candidate.id === selectedChannelIdRef.current,
-        ) ?? null
+        ) ??
+        null
       : null;
     if (channel) {
       setTunedChannelId(channel.id);
@@ -3605,8 +3607,14 @@ function App() {
       playerShellRef={playerShellRef}
       playerSurfaceRef={playerSurfaceRef}
       onTogglePause={() => { void togglePause(); }}
-      onSeekRelative={(seconds) => { void seekRelative(seconds); }}
-      onSeekAbsolute={(seconds) => { void seekAbsolute(seconds); }}
+      onSeekRelative={(seconds) => {
+        vodCompletedForSessionRef.current = false;
+        void seekRelative(seconds);
+      }}
+      onSeekAbsolute={(seconds) => {
+        vodCompletedForSessionRef.current = false;
+        void seekAbsolute(seconds);
+      }}
       onSelectSubtitle={(trackId) => { void setSubtitleTrack(trackId); }}
       onToggleMute={() => { void toggleMute(); }}
       onSetVolume={(volume) => {
@@ -3617,7 +3625,10 @@ function App() {
       onToggleDisplay={() => { void setVodDisplayMode("double-click"); }}
       onToggleDiagnostics={() => setDiagnosticsOpen((open) => !open)}
       onQuit={() => { void handleStopVod(); }}
-      onReload={() => { void reloadPlayback(); }}
+      onReload={() => {
+        vodCompletedForSessionRef.current = false;
+        void reloadPlayback();
+      }}
       onRetryNow={retryNow}
     />
   ) : null;

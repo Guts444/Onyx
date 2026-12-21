@@ -114,10 +114,17 @@ export function VodPlayerPanel({
     return () => observer.disconnect();
   }, []);
 
+  function cancelPendingSurfaceClick() {
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+  }
+
   function handleSurfaceClick(event: MouseEvent<HTMLDivElement>) {
     if (event.detail > 1) return;
     revealChrome();
-    if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
+    cancelPendingSurfaceClick();
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
       onTogglePause();
@@ -126,8 +133,7 @@ export function VodPlayerPanel({
 
   function handleSurfaceDoubleClick(event: MouseEvent<HTMLDivElement>) {
     event.preventDefault();
-    if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
-    clickTimerRef.current = null;
+    cancelPendingSurfaceClick();
     onToggleDisplay();
   }
 
@@ -150,18 +156,39 @@ export function VodPlayerPanel({
         onDoubleClick={handleSurfaceDoubleClick}
       >
         {showStatus ? (
-          <div className="player-status-card player-status-card--preview">
+          <div
+            className="player-status-card player-status-card--preview"
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
             <span className={`status-pill ${player.error ? "status-pill--error" : "status-pill--info"}`}>
               {player.status}
             </span>
             <div className="player-status-card__copy">
               <h2>{media.title}</h2>
               {player.recovery.phase === "waiting" && player.recovery.retryAt !== null ? (
-                <RecoveryNotice recovery={player.recovery} onRetryNow={onRetryNow} />
+                <RecoveryNotice
+                  recovery={player.recovery}
+                  onRetryNow={
+                    onRetryNow
+                      ? () => {
+                          cancelPendingSurfaceClick();
+                          onRetryNow();
+                        }
+                      : undefined
+                  }
+                />
               ) : player.recovery.phase === "failed" ? (
                 <div className="recovery-notice">
                   <span>{player.recovery.message ?? player.error ?? "The stream stopped and could not be reconnected."}</span>
-                  <button type="button" className="control-button recovery-notice__action" onClick={onReload}>
+                  <button
+                    type="button"
+                    className="control-button recovery-notice__action"
+                    onClick={() => {
+                      cancelPendingSurfaceClick();
+                      onReload();
+                    }}
+                  >
                     Reload
                   </button>
                 </div>
@@ -240,7 +267,14 @@ export function VodPlayerPanel({
                 onChange={(event) => onSetVolume(Number(event.currentTarget.value))}
               />
             </label>
-            <button type="button" className="control-button" onClick={onReload}>
+            <button
+              type="button"
+              className="control-button"
+              onClick={() => {
+                cancelPendingSurfaceClick();
+                onReload();
+              }}
+            >
               Reload
             </button>
             <button type="button" className="control-button" onClick={onToggleDiagnostics}>
