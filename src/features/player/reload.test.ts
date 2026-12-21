@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildLoadfileArgs, planMediaReload } from "./reload.ts";
+import { buildLoadfileArgs, nextSessionPosition, planMediaReload } from "./reload.ts";
 
 test("playing VOD title reopens playing at its valid resume position", () => {
   const plan = planMediaReload({
@@ -98,4 +98,44 @@ test("live reload always plays unpaused without a start offset", () => {
     buildLoadfileArgs("http://127.0.0.1:4318/ts/live", plan),
     ["http://127.0.0.1:4318/ts/live", "replace", -1, "pause=no"],
   );
+});
+
+test("transient time-pos null after stream failure preserves last valid session position for manual Reload", () => {
+  // Play to 125s -> stream error -> mpv emits time-pos: null -> idle-active: true -> manual Reload
+  let sessionPosition: number | null = null;
+  sessionPosition = nextSessionPosition(sessionPosition, 123);
+  sessionPosition = nextSessionPosition(sessionPosition, 125);
+  sessionPosition = nextSessionPosition(sessionPosition, null);
+  assert.equal(sessionPosition, 125);
+
+  const plan = planMediaReload({
+    kind: "vod",
+    position: sessionPosition,
+    duration: 800,
+    userPaused: false,
+    completed: false,
+    failed: false,
+    waitingForRetry: true,
+    idleActive: true,
+  });
+  assert.deepEqual(plan, { startAt: 125, paused: false });
+  assert.deepEqual(
+    buildLoadfileArgs("https://example.invalid/movie.mp4", plan),
+    ["https://example.invalid/movie.mp4", "replace", -1, "start=125,pause=no"],
+  );
+
+  // Legitimate seek back near the beginning updates the session position cleanly.
+  sessionPosition = nextSessionPosition(sessionPosition, 3.5);
+  assert.equal(sessionPosition, 3.5);
+  const afterSeekPlan = planMediaReload({
+    kind: "vod",
+    position: sessionPosition,
+    duration: 800,
+    userPaused: false,
+    completed: false,
+    failed: false,
+    waitingForRetry: false,
+    idleActive: false,
+  });
+  assert.deepEqual(afterSeekPlan, { startAt: null, paused: false });
 });

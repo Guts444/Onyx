@@ -24,7 +24,7 @@ import {
   type RecoveryResult,
   type RecoverySnapshot,
 } from "./recovery";
-import { buildLoadfileArgs, planMediaReload } from "./reload";
+import { buildLoadfileArgs, nextSessionPosition, planMediaReload } from "./reload";
 
 export const DEFAULT_PLAYER_VOLUME = 72;
 const RECOVERY_TICK_MS = 1_000;
@@ -427,7 +427,7 @@ export function useMpvPlayer(
               const position = typeof event.data === "number" && Number.isFinite(event.data)
                 ? Math.max(0, event.data)
                 : null;
-              lastPositionRef.current = position;
+              lastPositionRef.current = nextSessionPosition(lastPositionRef.current, position);
               applyRecovery(recoveryRef.current.progress(position, null, performance.now()));
               setState((currentState) => ({ ...currentState, position }));
               break;
@@ -440,6 +440,7 @@ export function useMpvPlayer(
                 applyRecovery(result);
                 if (media.kind === "vod" && result.snapshot.phase === "idle") {
                   vodCompletedRef.current = true;
+                  lastPositionRef.current = null;
                   userPausedRef.current = false;
                   desiredPausedRef.current = null;
                   idleActiveRef.current = true;
@@ -826,7 +827,9 @@ export function useMpvPlayer(
 
     userStoppedPlaybackRef.current = false;
     lastErrorLogRef.current = null;
-    lastPositionRef.current = startAt ?? null;
+    lastPositionRef.current = isRetry
+      ? (startAt ?? lastPositionRef.current)
+      : (startAt ?? null);
     vodCompletedRef.current = false;
     hasErrorRef.current = false;
     idleActiveRef.current = false;
@@ -931,6 +934,7 @@ export function useMpvPlayer(
     }
 
     userStoppedPlaybackRef.current = true;
+    lastPositionRef.current = null;
     userPausedRef.current = false;
     desiredPausedRef.current = null;
     vodCompletedRef.current = false;

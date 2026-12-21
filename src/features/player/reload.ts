@@ -17,6 +17,22 @@ export interface MediaReloadPlan {
 }
 
 /**
+ * Preserves the last valid playback position for the current session across
+ * transient `time-pos: null` reports (such as mid-stream errors or idle
+ * transitions) while still honoring every finite position, including seeks
+ * back toward the start of the title.
+ */
+export function nextSessionPosition(
+  previous: number | null,
+  observed: number | null,
+): number | null {
+  if (typeof observed === "number" && Number.isFinite(observed)) {
+    return Math.max(0, observed);
+  }
+  return previous;
+}
+
+/**
  * Decides how Reload should reopen the current Live or VOD stream:
  * - Live always reloads unpaused from the live edge.
  * - Completed VOD titles restart from the beginning and play.

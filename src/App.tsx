@@ -744,8 +744,12 @@ function App() {
   const diagnostics = useDiagnostics(player, diagnosticsOpen);
 
   useEffect(() => {
-    vodPositionRef.current = player.position;
-    vodDurationRef.current = player.longestDuration;
+    if (player.position !== null) {
+      vodPositionRef.current = player.position;
+    }
+    if (player.longestDuration !== null) {
+      vodDurationRef.current = player.longestDuration;
+    }
   }, [player.position, player.longestDuration]);
 
   function commitVodPosition(
@@ -1914,6 +1918,8 @@ function App() {
     if (activeVodPlayback) {
       commitVodPosition(activeVodPlayback, vodPositionRef.current, vodDurationRef.current);
     }
+    vodPositionRef.current = null;
+    vodDurationRef.current = null;
     if (!player.idleActive) await stopPlayback();
 
     setActiveVodPlayback(null);
@@ -2008,6 +2014,8 @@ function App() {
     const playbackIntent = ++vodPlaybackIntentRef.current;
     cancelStartupPlaybackRestore();
     vodCompletedForSessionRef.current = false;
+    vodPositionRef.current = startAt;
+    vodDurationRef.current = item.durationSecs ?? null;
     setVodDisplay("windowed");
     // VOD owns the window for the duration; never let a stale Live view
     // reappear when the title closes.
@@ -2082,6 +2090,8 @@ function App() {
     if (activeVodPlayback) {
       commitVodPosition(activeVodPlayback, vodPositionRef.current, vodDurationRef.current);
     }
+    vodPositionRef.current = null;
+    vodDurationRef.current = null;
 
     // The whole playback may have left fullscreen and come back; the window
     // still needs its minimum and size restored.
