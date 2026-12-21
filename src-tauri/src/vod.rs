@@ -234,12 +234,13 @@ fn public_url(value: Option<&Value>) -> Option<String> {
     Some(url.to_string())
 }
 
-fn number(value: Option<&Value>) -> Option<f64> {
-    match value {
+fn rating(value: Option<&Value>) -> Option<f64> {
+    let parsed = match value {
         Some(Value::Number(value)) => value.as_f64(),
         Some(Value::String(value)) => value.trim().parse().ok(),
         _ => None,
-    }
+    }?;
+    (parsed.is_finite() && parsed > 0.0).then_some(parsed)
 }
 
 fn unsigned(value: Option<&Value>) -> Option<u64> {
@@ -322,7 +323,7 @@ pub fn parse_vod_catalog(kind: VodKind, value: &Value) -> Result<VodCatalogRespo
                 category_id: text(row.get("category_id"), 80).unwrap_or_default(),
                 cover: public_url(row.get("stream_icon").or_else(|| row.get("cover"))),
                 plot: text(row.get("plot"), 8_000),
-                rating: number(row.get("rating").or_else(|| row.get("rating_5based"))),
+                rating: rating(row.get("rating").or_else(|| row.get("rating_5based"))),
                 year: year(row),
                 container_extension: container_extension(row.get("container_extension")),
                 added: text(row.get("added").or_else(|| row.get("last_modified")), 40),
@@ -339,11 +340,35 @@ pub fn parse_vod_catalog(kind: VodKind, value: &Value) -> Result<VodCatalogRespo
     })
 }
 
+fn object_has_usable_fields(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Object(map)) => !map.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        _ => false,
+    }
+}
+
 pub fn parse_vod_details(
     kind: VodKind,
     requested_id: &str,
     value: &Value,
 ) -> Result<VodDetailsPayload, String> {
+    let Some(root) = value.as_object() else {
+        return Err("This title is no longer available from the provider.".to_string());
+    };
+    let has_usable_payload = object_has_usable_fields(root.get("info"))
+        || object_has_usable_fields(root.get("movie_data"))
+        || object_has_usable_fields(root.get("episodes"))
+        || text(
+            root.get("name")
+                .or_else(|| root.get("title"))
+                .or_else(|| root.get("stream_id")),
+            300,
+        )
+        .is_some();
+    if !has_usable_payload {
+        return Err("This title is no longer available from the provider.".to_string());
+    }
     let info = value.get("info").unwrap_or(value);
     let movie_data = value.get("movie_data").unwrap_or(value);
     let title = text(
@@ -429,7 +454,7 @@ pub fn parse_vod_details(
                 .or_else(|| movie_data.get("stream_icon")),
         ),
         backdrop,
-        rating: number(info.get("rating").or_else(|| info.get("rating_5based"))),
+        rating: rating(info.get("rating").or_else(|| info.get("rating_5based"))),
         year: year(info),
         genre: text(info.get("genre"), 500),
         cast: text(info.get("cast"), 2_000),
@@ -568,5 +593,41 @@ mod tests {
                 "missed {unsafe_url}"
             );
         }
+    }
+
+    #[test]
+    fn zero_or_missing_ratings_normalize_to_none_on_catalog_and_details() {
+        let catalog = parse_vod_catalog(
+            VodKind::Series,
+            &json!([
+                {"series_id": 1, "name": "Zero String", "rating": "0"},
+                {"series_id": 2, "name": "Zero Float", "rating": 0.0},
+                {"series_id": 3, "name": "Negative", "rating": -1.5},
+                {"series_id": 4, "name": "Positive", "rating": "7.4"}
+            ]),
+        )
+        .expect("catalog");
+        assert_eq!(catalog.items[0].rating, None);
+        assert_eq!(catalog.items[1].rating, None);
+        assert_eq!(catalog.items[2].rating, None);
+        assert_eq!(catalog.items[3].rating, Some(7.4));
+
+        let details = parse_vod_details(
+            VodKind::Movie,
+            "1",
+            &json!({
+                "info": {"name": "Unrated Film", "rating": "0.0"},
+                "movie_data": {"stream_id": 1, "container_extension": "mp4"}
+            }),
+        )
+        .expect("details");
+        assert_eq!(details.rating, None);
+    }
+
+    #[test]
+    fn empty_details_payload_reports_unavailable_title() {
+        assert!(parse_vod_details(VodKind::Movie, "404", &json!({})).is_err());
+        assert!(parse_vod_details(VodKind::Series, "404", &json!([])).is_err());
+        assert!(parse_vod_details(VodKind::Movie, "404", &json!({"info": {}, "movie_data": {}})).is_err());
     }
 }

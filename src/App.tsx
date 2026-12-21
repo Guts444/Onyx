@@ -161,10 +161,28 @@ import {
   type VodCategoryVisibilityStore,
 } from "./features/vod/preferences";
 import {
+  clearCompletedVodPlaybackPosition,
+  clearVodHistoryForSection,
+  commitVodPlaybackPosition,
+  enrichVodFavoritesFromCatalog,
+  enrichVodFavoritesFromDetails,
+  enrichVodHistoryFromCatalog,
+  enrichVodHistoryFromDetails,
+  recordVodHistory,
+  removeSourceVodFavorites,
+  removeSourceVodHistory,
+  reviveVodFavorites,
+  reviveVodHistory,
+  toggleVodFavorite,
+  type VodFavoriteInput,
+  type VodFavoriteStore,
+  type VodHistoryStore,
+} from "./features/vod/library";
+import {
+  enrichVodPositionsFromCatalog,
+  enrichVodPositionsFromDetails,
   removeSourcePositions,
   reviveVodPositions,
-  saveVodPosition,
-  vodPositionKey,
   type VodPositionStore,
 } from "./features/vod/positions";
 import {
@@ -200,6 +218,8 @@ const FAVORITES_STORAGE_KEY = "iptv-player:favorites";
 const RECENTS_STORAGE_KEY = "iptv-player:recents";
 const GROUP_VISIBILITY_STORAGE_KEY = "iptv-player:hidden-groups";
 const VOD_POSITIONS_STORAGE_KEY = "iptv-player:vod-positions";
+const VOD_FAVORITES_STORAGE_KEY = "iptv-player:vod-favorites";
+const VOD_HISTORY_STORAGE_KEY = "iptv-player:vod-history";
 const VOD_POSITION_FLUSH_MS = 10_000;
 const COLLAPSED_GROUPS_STORAGE_KEY = "iptv-player:collapsed-groups";
 const SAVED_SOURCES_STORAGE_KEY = SAVED_SOURCES_PERSISTENCE_KEY;
@@ -341,10 +361,38 @@ function App() {
     RECENTS_STORAGE_KEY,
     [],
   );
-  const [vodPositions, setVodPositions, vodPositionsHydrated] = usePersistentState<VodPositionStore>(
+  const [
+    vodPositions,
+    setVodPositions,
+    vodPositionsHydrated,
+    vodPositionsMetadata,
+    vodPositionsPersistenceFailed,
+  ] = usePersistentState<VodPositionStore>(
     VOD_POSITIONS_STORAGE_KEY,
     {},
     reviveVodPositions,
+  );
+  const [
+    vodFavorites,
+    setVodFavorites,
+    vodFavoritesHydrated,
+    vodFavoritesMetadata,
+    vodFavoritesPersistenceFailed,
+  ] = usePersistentState<VodFavoriteStore>(
+    VOD_FAVORITES_STORAGE_KEY,
+    {},
+    reviveVodFavorites,
+  );
+  const [
+    vodHistory,
+    setVodHistory,
+    vodHistoryHydrated,
+    vodHistoryMetadata,
+    vodHistoryPersistenceFailed,
+  ] = usePersistentState<VodHistoryStore>(
+    VOD_HISTORY_STORAGE_KEY,
+    {},
+    reviveVodHistory,
   );
   const [hiddenGroupsByLibrary, setHiddenGroupsByLibrary, hiddenGroupsHydrated] =
     usePersistentState<HiddenGroupsStore>(GROUP_VISIBILITY_STORAGE_KEY, {});
@@ -520,6 +568,8 @@ function App() {
   const vodPlayerEntryRectRef = useRef<WindowReading | null>(null);
   const vodPositionRef = useRef<number | null>(null);
   const vodDurationRef = useRef<number | null>(null);
+  const activeVodPlaybackRef = useRef<VodPlaybackItem | null>(null);
+  const vodCompletedForSessionRef = useRef(false);
   const fullscreenHostOperationsRef = useRef(new LatestPlaybackOperationCoordinator());
 
   const selectedChannelIdRef = useRef<string | null>(selectedChannelId);
@@ -555,6 +605,9 @@ function App() {
   const hasHydratedPersistentState =
     favoriteIdsHydrated &&
     recentIdsHydrated &&
+    vodPositionsHydrated &&
+    vodFavoritesHydrated &&
+    vodHistoryHydrated &&
     hiddenGroupsHydrated &&
     collapsedGroupsHydrated &&
     collapsedSourceIdsHydrated &&
@@ -623,6 +676,7 @@ function App() {
 
   savedSourcesRef.current = savedSources;
   activeSourceIdRef.current = activeSourceId;
+  activeVodPlaybackRef.current = activeVodPlayback;
   epgSourcesRef.current = normalizeEpgSources(epgSources);
   importedReferencesRef.current = {
     favoriteIds,
@@ -649,7 +703,22 @@ function App() {
     seekRelative,
     seekAbsolute,
     setSubtitleTrack,
-  } = useMpvPlayer(playerSurfaceRef, isFullscreen ? "fullscreen" : "windowed", savedVolume);
+  } = useMpvPlayer(playerSurfaceRef, isFullscreen ? "fullscreen" : "windowed", savedVolume, {
+    onVodStarted: (mediaId) => {
+      const currentItem = activeVodPlaybackRef.current;
+      if (!currentItem || currentItem.id !== mediaId || !vodHistoryHydrated) return;
+      vodCompletedForSessionRef.current = false;
+      setVodHistory((currentStore) => recordVodHistory(currentStore, currentItem, Date.now()));
+    },
+    onVodCompleted: (mediaId) => {
+      const currentItem = activeVodPlaybackRef.current;
+      if (!currentItem || currentItem.id !== mediaId || !vodPositionsHydrated) return;
+      vodCompletedForSessionRef.current = true;
+      setVodPositions((currentStore) =>
+        clearCompletedVodPlaybackPosition(currentStore, currentItem),
+      );
+    },
+  });
 
   const diagnostics = useDiagnostics(player, diagnosticsOpen);
 
@@ -663,11 +732,9 @@ function App() {
     position: number | null,
     duration: number | null,
   ) {
-    if (!vodPositionsHydrated) return;
-    const key = vodPositionKey(activeSourceIdRef.current, item.kind, item.id);
-    if (key === null) return;
+    if (!vodPositionsHydrated || vodCompletedForSessionRef.current) return;
     setVodPositions((currentStore) =>
-      saveVodPosition(currentStore, key, position, duration, Date.now()),
+      commitVodPlaybackPosition(currentStore, item, position, duration, Date.now()),
     );
   }
 
@@ -704,6 +771,9 @@ function App() {
     const degradedMetadata = [
       favoriteIdsMetadata,
       recentIdsMetadata,
+      vodPositionsMetadata,
+      vodFavoritesMetadata,
+      vodHistoryMetadata,
       savedSourcesMetadata,
       sourceLibraryIndexMetadata,
       savedEpgMappingsMetadata,
@@ -733,6 +803,9 @@ function App() {
     savedEpgMappingsMetadata,
     savedSourcesMetadata,
     sourceLibraryIndexMetadata,
+    vodFavoritesMetadata,
+    vodHistoryMetadata,
+    vodPositionsMetadata,
   ]);
 
   useEffect(() => {
@@ -763,6 +836,12 @@ function App() {
         "The source library index could not be saved. Deleting this source later may leave some favorites behind.");
     }
   }, [sourceLibraryIndexPersistenceFailed]);
+
+  useEffect(() => {
+    if (vodPositionsPersistenceFailed || vodFavoritesPersistenceFailed || vodHistoryPersistenceFailed) {
+      setMessage("On-demand library changes could not be saved. They may be lost when the app closes.");
+    }
+  }, [vodFavoritesPersistenceFailed, vodHistoryPersistenceFailed, vodPositionsPersistenceFailed]);
 
   const secretSourceIdsKey = useMemo(
     () => Object.values(savedSources)
@@ -1804,6 +1883,9 @@ function App() {
 
     // One connection: the Live stream (or the title being watched) is closed
     // before the next section can open anything.
+    if (activeVodPlayback) {
+      commitVodPosition(activeVodPlayback, vodPositionRef.current, vodDurationRef.current);
+    }
     if (!player.idleActive) await stopPlayback();
 
     setActiveVodPlayback(null);
@@ -1887,6 +1969,7 @@ function App() {
 
   async function handlePlayVod(item: VodPlaybackItem, startAt: number | null = null) {
     cancelStartupPlaybackRestore();
+    vodCompletedForSessionRef.current = false;
     setVodDisplay("windowed");
     // VOD owns the window for the duration; never let a stale Live view
     // reappear when the title closes.
@@ -2217,10 +2300,14 @@ function App() {
     );
     const shouldClearLoadedPlaylist =
       activeSourceId === sourceId || playlistSnapshot?.sourceId === sourceId;
+    const shouldStopActiveVod = activeVodPlaybackRef.current?.sourceId === sourceId;
     const sourceLabel = source.name.trim().length > 0 ? source.name.trim() : "Saved source";
 
-    if (shouldClearLoadedPlaylist) {
+    if (shouldClearLoadedPlaylist || shouldStopActiveVod) {
       await stopPlayback();
+      if (shouldStopActiveVod) {
+        setActiveVodPlayback(null);
+      }
     }
 
     const removed = sourceMutationsRef.current.commit(
@@ -2253,6 +2340,8 @@ function App() {
       removeVodCategoryVisibilitySource(currentStore, sourceId),
     );
     setVodPositions((currentStore) => removeSourcePositions(currentStore, sourceId));
+    setVodFavorites((currentStore) => removeSourceVodFavorites(currentStore, sourceId));
+    setVodHistory((currentStore) => removeSourceVodHistory(currentStore, sourceId));
     setCollapsedSourceIds((currentIds) =>
       currentIds.filter((currentId) => currentId !== sourceId),
     );
@@ -2711,6 +2800,37 @@ function App() {
     },
     [setHiddenVodCategoriesBySource],
   );
+  const handleToggleVodFavorite = useCallback((input: VodFavoriteInput) => {
+    setVodFavorites((currentStore) => toggleVodFavorite(currentStore, input, Date.now()));
+  }, [setVodFavorites]);
+
+  const handleClearVodHistory = useCallback((sourceId: string, kind: VodKind) => {
+    setVodHistory((currentStore) => clearVodHistoryForSection(currentStore, sourceId, kind));
+  }, [setVodHistory]);
+
+  const handleEnrichVodCatalog = useCallback(
+    (sourceId: string, kind: VodKind, items: import("./domain/vod").VodCatalogItem[]) => {
+      setVodPositions((current) => enrichVodPositionsFromCatalog(current, sourceId, kind, items));
+      setVodFavorites((current) => enrichVodFavoritesFromCatalog(current, sourceId, kind, items));
+      setVodHistory((current) => enrichVodHistoryFromCatalog(current, sourceId, kind, items));
+    },
+    [setVodFavorites, setVodHistory, setVodPositions],
+  );
+
+  const handleEnrichVodDetails = useCallback(
+    (sourceId: string, details: import("./domain/vod").VodDetails, categoryId?: string | null) => {
+      setVodPositions((current) => enrichVodPositionsFromDetails(current, sourceId, details, categoryId));
+      setVodFavorites((current) => enrichVodFavoritesFromDetails(current, sourceId, details, categoryId));
+      setVodHistory((current) => enrichVodHistoryFromDetails(current, sourceId, details, categoryId));
+    },
+    [setVodFavorites, setVodHistory, setVodPositions],
+  );
+  void vodFavorites;
+  void vodHistory;
+  void handleToggleVodFavorite;
+  void handleClearVodHistory;
+  void handleEnrichVodCatalog;
+  void handleEnrichVodDetails;
   const movieHiddenCategoryIds = getHiddenVodCategoryIds(
     hiddenVodCategoriesBySource,
     vodNavigationByKind.movie.sourceId,

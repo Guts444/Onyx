@@ -85,6 +85,11 @@ export interface MpvPlayableMedia {
 
 type PlayerLayoutMode = "windowed" | "fullscreen";
 
+export interface MpvPlayerCallbacks {
+  onVodStarted?: (mediaId: string) => void;
+  onVodCompleted?: (mediaId: string) => void;
+}
+
 function sanitizeLogMessage(message: string) {
   return redactCredentials(message)
     .replace(/[\u0000-\u001F\u007F]+/g, " ")
@@ -140,10 +145,14 @@ export function useMpvPlayer(
   surfaceRef: RefObject<HTMLElement | null>,
   layoutMode: PlayerLayoutMode = "windowed",
   initialVolume = DEFAULT_PLAYER_VOLUME,
+  callbacks: MpvPlayerCallbacks = {},
 ) {
   const isNativeHost = isTauri();
   const initializedRef = useRef(false);
   const initialVolumeRef = useRef(clampVolume(initialVolume));
+  const callbacksRef = useRef<MpvPlayerCallbacks>(callbacks);
+  callbacksRef.current = callbacks;
+  const reportedVodStartRef = useRef(false);
   const currentMediaRef = useRef<MpvPlayableMedia | null>(null);
   const userStoppedPlaybackRef = useRef(false);
   const lastErrorLogRef = useRef<string | null>(null);
@@ -419,6 +428,7 @@ export function useMpvPlayer(
                 const result = recoveryRef.current.endOfStream(performance.now());
                 applyRecovery(result);
                 if (media.kind === "vod" && result.snapshot.phase === "idle") {
+                  callbacksRef.current.onVodCompleted?.(media.id);
                   setState((currentState) => ({
                     ...currentState,
                     status: "Playback complete",
@@ -486,11 +496,22 @@ export function useMpvPlayer(
                 }));
               }
               break;
-            case "playback-restart":
-              applyRecovery(recoveryRef.current.firstFrame(performance.now()));
+            case "playback-restart": {
+              const previousPhase = recoverySnapshotRef.current.phase;
+              const firstFrameResult = recoveryRef.current.firstFrame(performance.now());
+              applyRecovery(firstFrameResult);
               if (internalReloadRef.current) {
                 internalReloadRef.current = false;
                 break;
+              }
+              if (
+                previousPhase === "loading" &&
+                firstFrameResult.snapshot.phase === "playing" &&
+                currentMediaRef.current?.kind === "vod" &&
+                !reportedVodStartRef.current
+              ) {
+                reportedVodStartRef.current = true;
+                callbacksRef.current.onVodStarted?.(currentMediaRef.current.id);
               }
               setState((currentState) => ({
                 ...currentState,
@@ -502,6 +523,7 @@ export function useMpvPlayer(
                 status: currentMediaRef.current?.kind === "vod" ? "Playing" : "Playing live stream",
               }));
               break;
+            }
             case "end-file": {
               if (userStoppedPlaybackRef.current) {
                 setState((currentState) => ({
@@ -694,6 +716,7 @@ export function useMpvPlayer(
     currentMediaRef.current = media;
 
     if (!isRetry) {
+      reportedVodStartRef.current = false;
       clearEndFileGrace();
       applyRecovery(recoveryRef.current.begin(media.kind, performance.now(), media.durationHint ?? null));
     }

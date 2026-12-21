@@ -1,5 +1,22 @@
 export type VodKind = "movie" | "series";
 
+export const VOD_FAVORITES_VIEW_ID = "__onyx_vod_favorites__";
+export const VOD_CONTINUE_WATCHING_VIEW_ID = "__onyx_vod_continue_watching__";
+export const VOD_RECENTLY_WATCHED_VIEW_ID = "__onyx_vod_recently_watched__";
+
+export type VodPinnedViewId =
+  | typeof VOD_FAVORITES_VIEW_ID
+  | typeof VOD_CONTINUE_WATCHING_VIEW_ID
+  | typeof VOD_RECENTLY_WATCHED_VIEW_ID;
+
+export function isVodPinnedViewId(value: string | null): value is VodPinnedViewId {
+  return (
+    value === VOD_FAVORITES_VIEW_ID ||
+    value === VOD_CONTINUE_WATCHING_VIEW_ID ||
+    value === VOD_RECENTLY_WATCHED_VIEW_ID
+  );
+}
+
 export interface VodNavigationState {
   sourceId: string | null;
   streamOrigin: string | null;
@@ -74,13 +91,20 @@ export interface VodDetails {
 }
 
 export interface VodPlaybackItem {
+  sourceId: string;
   kind: "movie" | "episode";
   id: string;
   catalogId: string;
   title: string;
+  seriesTitle: string | null;
+  episodeTitle: string | null;
+  categoryId: string | null;
   stream: string;
   cover: string | null;
   plot: string | null;
+  year: string | null;
+  rating: number | null;
+  containerExtension: string | null;
   season: number | null;
   episode: number | null;
   durationSecs: number | null;

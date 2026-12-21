@@ -21,7 +21,11 @@ import {
   fetchVodCategories,
   fetchVodDetails,
 } from "../features/vod/api";
-import { buildXtreamVodStreamUrl, filterVodCatalog } from "../features/vod/model";
+import {
+  createEpisodePlaybackItem,
+  createMoviePlaybackItem,
+} from "../features/vod/library";
+import { filterVodCatalog } from "../features/vod/model";
 import { vodPositionKey, type VodPositionStore } from "../features/vod/positions";
 
 interface VodBrowserProps {
@@ -253,18 +257,22 @@ export function VodBrowser({
   function playMovie(startAt: number | null) {
     if (!details || !source || !navigation.streamOrigin) return;
     const extension = details.containerExtension ?? selectedItem?.containerExtension ?? "mp4";
-    onPlay({
-      kind: "movie",
-      id: details.id,
-      catalogId: details.id,
-      title: details.title,
-      stream: buildXtreamVodStreamUrl(source, navigation.streamOrigin, "movie", details.id, extension),
-      cover: details.cover,
-      plot: details.plot,
-      season: null,
-      episode: null,
-      durationSecs: details.durationSecs,
-    }, startAt);
+    onPlay(
+      createMoviePlaybackItem({
+        source,
+        streamOrigin: navigation.streamOrigin,
+        id: details.id,
+        title: details.title,
+        containerExtension: extension,
+        categoryId: selectedItem?.categoryId || null,
+        cover: details.cover ?? selectedItem?.cover ?? null,
+        plot: details.plot ?? selectedItem?.plot ?? null,
+        year: details.year ?? selectedItem?.year ?? null,
+        rating: details.rating ?? selectedItem?.rating ?? null,
+        durationSecs: details.durationSecs,
+      }),
+      startAt,
+    );
   }
 
   function playEpisode(
@@ -272,24 +280,21 @@ export function VodBrowser({
     startAt: number | null,
   ) {
     if (!details || !source || !navigation.streamOrigin) return;
-    onPlay({
-      kind: "episode",
-      id: episode.id,
-      catalogId: details.id,
-      title: `${details.title} — ${episode.title}`,
-      stream: buildXtreamVodStreamUrl(
+    onPlay(
+      createEpisodePlaybackItem({
         source,
-        navigation.streamOrigin,
-        "episode",
-        episode.id,
-        episode.containerExtension,
-      ),
-      cover: episode.cover ?? details.cover,
-      plot: episode.plot ?? details.plot,
-      season: episode.season,
-      episode: episode.episode,
-      durationSecs: episode.durationSecs,
-    }, startAt);
+        streamOrigin: navigation.streamOrigin,
+        seriesId: details.id,
+        seriesTitle: details.title,
+        episode,
+        categoryId: selectedItem?.categoryId || null,
+        seriesCover: details.cover ?? selectedItem?.cover ?? null,
+        seriesPlot: details.plot ?? selectedItem?.plot ?? null,
+        year: details.year ?? selectedItem?.year ?? null,
+        rating: details.rating ?? selectedItem?.rating ?? null,
+      }),
+      startAt,
+    );
   }
 
   if (selectedItem) {

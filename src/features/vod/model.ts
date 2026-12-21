@@ -3,6 +3,149 @@ import type { VodCatalogItem } from "../../domain/vod";
 
 const SAFE_ID = /^[A-Za-z0-9._-]{1,100}$/;
 const SAFE_EXTENSION = /^[A-Za-z0-9]{1,12}$/;
+const MAX_ARTWORK_URL_LENGTH = 1024;
+
+const SENSITIVE_QUERY_KEYS = new Set([
+  "username",
+  "user",
+  "password",
+  "passwd",
+  "pass",
+  "token",
+  "accesstoken",
+  "auth",
+  "key",
+  "apikey",
+  "authorization",
+  "credential",
+  "credentials",
+  "secret",
+  "signature",
+  "sig",
+]);
+
+export function normalizeVodRating(rating: number | null | undefined): number | null {
+  if (typeof rating !== "number" || !Number.isFinite(rating) || rating <= 0) {
+    return null;
+  }
+  return rating;
+}
+
+export function formatVodRating(rating: number | null | undefined): string | null {
+  const normalized = normalizeVodRating(rating);
+  return normalized === null ? null : normalized.toFixed(1);
+}
+
+export function sanitizeSafeVodId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return SAFE_ID.test(trimmed) ? trimmed : null;
+}
+
+export function sanitizeSafeVodExtension(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  return SAFE_EXTENSION.test(trimmed) ? trimmed : null;
+}
+
+function decodePublicPathSegment(segment: string): string | null {
+  if (/%[0-9a-fA-F]?([^0-9a-fA-F]|$)/.test(segment)) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(segment);
+    if (decoded.includes("%") || decoded.includes("/") || decoded.includes("\\")) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function hasXtreamStreamPath(pathname: string): boolean {
+  const rawSegments = pathname.split("/").filter((segment) => segment.length > 0);
+  const decodedSegments: string[] = [];
+  for (const segment of rawSegments) {
+    const decoded = decodePublicPathSegment(segment);
+    if (decoded === null) return true;
+    decodedSegments.push(decoded.toLowerCase());
+  }
+  for (let index = 0; index + 3 < decodedSegments.length; index += 1) {
+    const head = decodedSegments[index];
+    if (
+      (head === "live" || head === "movie" || head === "series") &&
+      decodedSegments[index + 1].length > 0 &&
+      decodedSegments[index + 2].length > 0 &&
+      decodedSegments[index + 3].length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates artwork URLs before storing them in local app state so credentials,
+ * auth query parameters, or Xtream stream paths can never be persisted.
+ */
+export function sanitizeSafeVodArtworkUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_ARTWORK_URL_LENGTH) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username.length > 0 || parsed.password.length > 0) return null;
+  if (hasXtreamStreamPath(parsed.pathname)) return null;
+
+  const safeEntries: [string, string][] = [];
+  for (const [key, entryValue] of parsed.searchParams.entries()) {
+    const normalizedKey = key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+    if (SENSITIVE_QUERY_KEYS.has(normalizedKey)) {
+      return null;
+    }
+    safeEntries.push([key, entryValue]);
+  }
+
+  parsed.search = "";
+  for (const [key, entryValue] of safeEntries) {
+    parsed.searchParams.append(key, entryValue);
+  }
+  parsed.hash = "";
+  const result = parsed.toString();
+  return result.length <= MAX_ARTWORK_URL_LENGTH ? result : null;
+}
+
+export function sanitizeSafeVodText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length === 0) return null;
+  const lower = cleaned.toLowerCase();
+  if (lower.startsWith("bearer ") || /https?:\/\/[^\s]*@/i.test(cleaned)) {
+    return null;
+  }
+  if (/\/(?:live|movie|series)\/[^/\s]+\/[^/\s]+\/[^/\s]+/i.test(cleaned)) {
+    return null;
+  }
+  return cleaned.slice(0, maxLength);
+}
+
+export function sanitizeSafeVodYear(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const digits = value.replace(/\D/g, "").slice(0, 4);
+  return digits.length === 4 ? digits : null;
+}
 
 export function buildXtreamVodStreamUrl(
   source: SavedXtreamSource,
@@ -30,7 +173,7 @@ export function buildXtreamVodStreamUrl(
     throw new Error("The VOD playback descriptor is not valid.");
   }
   if (
-    !['http:', 'https:'].includes(origin.protocol) ||
+    !["http:", "https:"].includes(origin.protocol) ||
     origin.username.length > 0 ||
     origin.password.length > 0
   ) {
