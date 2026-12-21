@@ -6,11 +6,11 @@ Onyx is a local-first Windows media player. It does not operate an account servi
 
 ## Data Onyx handles
 
-Onyx processes information that you provide so it can load and play media, including local playlist files, remote playlist URLs, Xtream connection details, XMLTV guide URLs, favorites, recent channels, playback state, and application settings.
+Onyx processes information that you provide so it can load and play media, including local playlist files, remote playlist URLs, Xtream connection details, XMLTV guide URLs, channel favorites, recent channels, on-demand favorites, playback resume positions, bounded recently watched history, playback state, and application settings.
 
 ## Where data is stored
 
-Application settings, credential-free source metadata, guide caches, favorites, recents, and playback state are stored locally on your Windows device. Xtream passwords and remote playlist and guide URLs are stored separately in Windows Credential Manager.
+Application settings, credential-free source metadata, guide caches, Live TV favorites and recents, on-demand favorites, bounded on-demand resume positions and recently watched history (using credential-free IDs and safe display metadata only — never stream URLs, playback objects, or sensitive artwork parameters), and playback state are stored locally on your Windows device. Xtream passwords and remote playlist and guide URLs are stored separately in Windows Credential Manager.
 
 Onyx does not send this information to the developer. When you configure a remote playlist, guide, stream, or Xtream service, Onyx connects directly from your device to the address or service you supplied. Those third-party services process requests under their own terms and privacy policies.
 
@@ -20,7 +20,7 @@ Onyx does not sell, rent, share, or use personal information for advertising. It
 
 ## Data removal
 
-You can remove saved sources and related credentials from within Onyx. Uninstalling Onyx removes its packaged application data according to Windows behavior. You can also remove saved Onyx credentials through Windows Credential Manager.
+You can remove saved sources and related credentials from within Onyx, which deletes that source's saved favorites, resume positions, watch history, group preferences, and guide mappings. You can also clear Recently Watched history per provider and section from Movies or TV Shows without removing your favorites or resume positions. Uninstalling Onyx removes its packaged application data according to Windows behavior. You can also remove saved Onyx credentials through Windows Credential Manager.
 
 ## Children
 

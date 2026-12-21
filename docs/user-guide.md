@@ -19,7 +19,8 @@ Onyx caches the loaded library locally. Enabled saved remote sources can refresh
 ### Mouse
 
 - **Left-click** navigation items, groups, channels, and buttons.
-- **Right-click a channel row** to add or remove it from Favorites, or to assign an EPG listing.
+- **Channel action menu (⋮) or right-click a channel row** to add or remove it from Favorites, or to assign an EPG listing.
+- **Star button or right-click a movie/show poster** to save or remove it from Favorites without opening or playing the title.
 - **Single-click a fullscreen movie or episode** to pause or resume it.
 - **Double-click the Live mini player** to open the resizable player window; **double-click the video surface** to switch between the window and fullscreen.
 - **Move the pointer over the player** to reveal playback controls.
@@ -40,17 +41,19 @@ Open **Live TV** from the navigation rail to browse:
 - **Favorites**
 - Any enabled playlist group
 
-The main navigation, groups, and TV guide remain visible together. Use the search field above the groups to find channels by name across the current enabled library; the guide filters as you type. Clear the field to return to the selected group.
+The main navigation, groups, and TV guide remain visible together. Use **Search channels** above the groups to find channels by name across all enabled groups; the search scope stays visible while you type, and **Clear search** restores your selected group. Use **Filter groups** directly beneath it to narrow a long group list locally while keeping **All channels** and **Favorites** pinned above.
+
+The guide header labels the group or search you are currently browsing separately from the **Now playing** panel beside the mini-player, so browsing another group never disguises what is playing.
 
 For very large groups, Onyx loads more channel rows as you scroll. You can also select **Show more channels** at the bottom.
 
 ## Favorites
 
-1. Right-click a channel row.
+1. Select a channel row's **⋮** action button (keyboard accessible) or right-click the channel row.
 2. Select **Add Favorite**.
 3. Open **Live TV > Favorites** to browse saved favorites.
 
-Right-click the channel again and select **Remove Favorite** to remove it.
+Open the menu again and select **Remove Favorite** to remove it.
 
 ## Player Controls
 
@@ -84,13 +87,22 @@ Movies and TV shows are available for enabled Xtream sources when the provider e
 
 1. Open **Movies** or **TV Shows** from the navigation rail.
 2. Select a provider if more than one enabled Xtream source is available.
-3. Use the search field above the vertical group list to filter titles in the selected group.
-4. Choose a group. Onyx loads one group at a time to avoid downloading the provider-wide catalog during ordinary browsing. Exceptionally large individual groups can still take time and memory to parse. Each group is capped at 20,000 valid titles; Onyx displays a notice when a provider response is truncated at that safety limit.
-5. For a TV show, select a season and then an episode.
+3. Use the pinned views above the provider groups — **Favorites**, **Continue Watching**, and **Recently Watched** — or pick a provider group below them.
+4. Use **Search movies** / **Search TV shows** to filter titles in the active group or pinned view (your query stays preserved as you switch views within the section, with a one-click **Clear** button). Use **Filter groups** to narrow long provider category lists locally while keeping the pinned views reachable.
+5. Choose a group. Onyx loads one group at a time to avoid downloading the provider-wide catalog during ordinary browsing. Opening a pinned view uses saved local metadata and does not download the full catalog. Each category is capped at 20,000 valid titles; Onyx displays a notice when a provider response is truncated at that safety limit.
+6. For a TV show, select a season and then an episode.
 
-Movies and episodes open in the resizable player window; Onyx does not place a mini-player underneath the details card. Move the pointer to reveal controls; they hide again after a few idle seconds. Single-click the video to pause or resume, or double-click to switch to fullscreen. Playback includes 30-second rewind and forward skips, timeline seeking, detected resolution, mute, volume, one **Quit** action, and embedded subtitle-track selection when the media contains subtitles. **Esc** leaves fullscreen; once windowed, **Esc** or **Quit** stops playback and returns to the same title with its position saved. External sidecar subtitle URLs are not followed automatically.
+### VOD Favorites, Continue Watching, And Recently Watched
 
-Movie and series metadata and catalogs are held in memory for the current session and are not written into the Live TV playlist cache.
+All three pinned views are scoped to the selected provider and section, respect hidden group settings without deleting saved items, and stay clean if a source is deleted:
+
+- **Favorites** — Star any movie or whole TV series on its poster card, right-click menu, or details page. Favorites also serve as your watchlist and are never silently evicted.
+- **Continue Watching** — Tracks unfinished movies and episodes watched past 10 seconds and under 95% of their duration, with a progress bar, resume timestamp, and a direct **Resume** button. TV Shows display one card per series pointing to the latest resumable episode while keeping other episode positions in the series details. Natural completion removes the item from Continue Watching.
+- **Recently Watched** — Records movies and identifiable episodes newest first once playback actually starts (opening details or a failed start leaves history untouched). Replaying moves the entry to the top without duplicates. Use **Clear history** to clear the current provider and section after confirmation while keeping Favorites and Continue Watching positions intact.
+
+Movies and episodes open in the resizable player window; Onyx does not place a mini-player underneath the details card. Move the pointer to reveal controls; they hide again after a few idle seconds. Single-click the video to pause or resume, or double-click to switch to fullscreen. Playback includes 30-second rewind and forward skips, timeline seeking, detected resolution, mute, volume, **Reload** (which keeps playing titles playing, keeps intentionally paused mid-title reloads paused, and restarts completed titles from the start), one **Quit** action, and embedded subtitle-track selection when the media contains subtitles. **Esc** leaves fullscreen; once windowed, **Esc** or **Quit** stops playback and returns to the same title or pinned view with its position saved. External sidecar subtitle URLs are not followed automatically.
+
+Movie and series catalogs stay in memory for the current session; only credential-free library metadata (favorites, resume positions, and bounded recently watched entries) is saved locally, and stream URLs are constructed only at playback time.
 
 ## Managing Sources
 

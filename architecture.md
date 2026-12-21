@@ -128,7 +128,8 @@ Leaving Live (for Movies, TV Shows, or a source change) stops the stream first, 
 - A finished title shows **Playback complete** instead of freezing on the last frame. A stalled or dropped title retries and re-opens at the last known position.
 - The player offers **Fullscreen** while windowed and **Windowed** while fullscreen, plus **Quit**. Double-click switches views at any time; `Esc` leaves fullscreen and, once windowed, is Quit through the same path as the button (position saved, window restored, Resume row shown), so it can never leave an orphaned player behind. The panel fills the window and the library stays mounted but hidden, which is what restores the same details view (and its scroll position) on Quit. A title that starts windowed and later goes fullscreen still restores on Quit.
 - The window is not a saved setting. While windowed, the minimum drops to 480x270 and the controls switch to a compact single row; Quit puts the 1100x700 minimum back and then restores the pre-VOD window: by maximizing when the title started from a maximized window, by resizing only when the current window would be smaller than the library minimum, and never by moving it. A crash or a close while windowed relaunches at the normal size.
-- A saved position turns the action into **Resume from m:ss** with a separate **Start over**, for both movies and individual episodes. Positions are keyed by source, kind and the provider's own id (never the URL), saved between 10 s and 95% of a known duration, flushed every ten seconds while a title plays and once more on Quit, capped at 500 entries, and dropped when their source is removed.
+- A saved position turns the action into **Resume from m:ss** with a separate **Start over**, for both movies and individual episodes. Positions are keyed by the actual VOD provider's source ID (independent of the active Live TV source), kind, and the provider's own ID (never the URL), saved between 10 s and 95% of a known duration, flushed every ten seconds while a title plays and once more on Quit, cleared on natural completion, capped at 500 entries, and dropped when their source is removed.
+- Movies and TV Shows each pin **Favorites**, **Continue Watching**, and **Recently Watched** above provider categories. Saved entries store only bounded, credential-free metadata (safe artwork URLs, titles, IDs, category IDs, and episode numbers), respect hidden-group visibility without deleting underlying records, and never trigger catalog-wide fetches on open. Stream URLs are materialized only at playback time.
 - Category catalogs and detail payloads load only after the user opens the corresponding section/title.
 - Poster images are lazy, card rendering is incremental, and switching away preserves the already loaded in-memory section state for the session.
 - Series episode maps are authoritative; season metadata is optional decoration.
@@ -178,7 +179,9 @@ Key persisted buckets:
 - saved volume
 - automatic-resume presentation mode (windowed, fullscreen, or mini-player; new installs resolve to windowed, profiles with saved sources or a playback intent keep fullscreen when the key was never stored)
 - source-scoped hidden Movies and TV Shows category IDs
-- saved VOD positions (one entry per source, kind and provider id)
+- saved VOD positions (one entry per VOD provider source, kind and provider id, with optional safe display/series metadata)
+- saved VOD favorites (`iptv-player:vod-favorites`, keyed by VOD provider source, kind and movie/series id; never silently evicted)
+- saved VOD recently watched history (`iptv-player:vod-history`, keyed by VOD provider source, kind and movie/episode id; bounded at 200 entries)
 
 Playback session details:
 
