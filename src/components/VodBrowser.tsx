@@ -45,6 +45,7 @@ import {
 } from "../features/vod/library";
 import { filterVodCatalog, formatVodRating } from "../features/vod/model";
 import { vodPositionKey, type VodPositionStore } from "../features/vod/positions";
+import { resolveVodProviderPlaybackState } from "../features/vod/providerState";
 import { createVodResumeCoordinator } from "../features/vod/resumeCoordinator";
 import { VodArtworkImage } from "./VodArtworkImage";
 
@@ -145,6 +146,8 @@ export function VodBrowser({
   const [catalog, setCatalog] = useState<VodCatalogItem[]>([]);
   const [renderLimit, setRenderLimit] = useState(PAGE_SIZE);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [providerRetryTick, setProviderRetryTick] = useState(0);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogLimitNotice, setCatalogLimitNotice] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<SelectedVodTitle | null>(null);
@@ -162,6 +165,7 @@ export function VodBrowser({
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const activeCategoryRef = useRef<string | null>(navigation.activeCategoryId);
   const streamOriginRef = useRef<string | null>(navigation.streamOrigin);
+  const lastProviderKeyRef = useRef<string | null>(null);
   const resumeCoordinatorRef = useRef(createVodResumeCoordinator(cancelVodOperation));
   const feedbackTimerRef = useRef<number | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
@@ -181,6 +185,16 @@ export function VodBrowser({
   );
   const categoryId = navigation.activeCategoryId;
   const isPinnedView = isVodPinnedViewId(categoryId);
+  const providerPlaybackState = useMemo(
+    () =>
+      resolveVodProviderPlaybackState({
+        streamOrigin: navigation.streamOrigin,
+        loadingCategories: navigation.loadingCategories,
+        providerError,
+        providerName: source?.name ?? "this provider",
+      }),
+    [navigation.loadingCategories, navigation.streamOrigin, providerError, source?.name],
+  );
 
   const detailsView = useMemo(
     () =>
@@ -253,27 +267,37 @@ export function VodBrowser({
 
   useEffect(() => {
     if (!source) return undefined;
+    const providerKey = `${kind}|${source.id}|${source.updatedAt}`;
+    const isRetrySameProvider = lastProviderKeyRef.current === providerKey;
+    lastProviderKeyRef.current = providerKey;
+
     cancelPendingDirectResume();
     const categoriesOperationId = createVodOperationId(`${kind}_categories`);
     let cancelled = false;
     const preservePinned = isVodPinnedViewId(activeCategoryRef.current);
-    onNavigationChange({
-      sourceId: source.id,
-      streamOrigin: null,
-      categories: [],
-      activeCategoryId: preservePinned ? activeCategoryRef.current : null,
-      searchQuery: "",
-      loadingCategories: true,
-      activeCatalogCount: 0,
-    });
-    setCatalogError(null);
-    setCatalogLimitNotice(null);
+
+    if (isRetrySameProvider) {
+      onNavigationChange({ loadingCategories: true });
+    } else {
+      onNavigationChange({
+        sourceId: source.id,
+        streamOrigin: null,
+        categories: [],
+        activeCategoryId: preservePinned ? activeCategoryRef.current : null,
+        searchQuery: "",
+        loadingCategories: true,
+        activeCatalogCount: 0,
+      });
+      setCatalogError(null);
+      setCatalogLimitNotice(null);
+      setCatalog([]);
+      setSelectedItem(null);
+      setDetails(null);
+      setDetailsError(null);
+      setRenderLimit(PAGE_SIZE);
+    }
+    setProviderError(null);
     setDirectActionError(null);
-    setCatalog([]);
-    setSelectedItem(null);
-    setDetails(null);
-    setDetailsError(null);
-    setRenderLimit(PAGE_SIZE);
 
     void fetchVodCategories(source, kind, categoriesOperationId)
       .then((response) => {
@@ -283,7 +307,10 @@ export function VodBrowser({
         const currentView = activeCategoryRef.current;
         const nextActive = isVodPinnedViewId(currentView)
           ? currentView
+          : nextVisible.some((category) => category.id === currentView)
+          ? currentView
           : nextVisible[0]?.id ?? VOD_FAVORITES_VIEW_ID;
+        setProviderError(null);
         onNavigationChange({
           streamOrigin: response.streamOrigin,
           categories: nextCategories,
@@ -291,7 +318,9 @@ export function VodBrowser({
         });
       })
       .catch((error) => {
-        if (!cancelled) setCatalogError(getErrorMessage(error, "The provider catalog could not be loaded."));
+        if (!cancelled) {
+          setProviderError(getErrorMessage(error, "The provider connection could not be established."));
+        }
       })
       .finally(() => {
         if (!cancelled) onNavigationChange({ loadingCategories: false });
@@ -301,7 +330,7 @@ export function VodBrowser({
       cancelled = true;
       void cancelVodOperation(categoriesOperationId).catch(() => undefined);
     };
-  }, [kind, source?.id, source?.updatedAt]);
+  }, [kind, source?.id, source?.updatedAt, providerRetryTick]);
 
   useEffect(() => {
     if (
@@ -570,12 +599,19 @@ export function VodBrowser({
 
   function playMovie(startAt: number | null) {
     cancelPendingDirectResume();
-    if (!isActive || !activeDetails || !source || !navigation.streamOrigin) return;
+    if (!isActive || !activeDetails || !source) return;
+    const streamOrigin = streamOriginRef.current;
+    if (!streamOrigin) {
+      setDirectActionError(
+        providerPlaybackState.disabledReason ?? "Playback is unavailable until Onyx reconnects to the provider.",
+      );
+      return;
+    }
     const extension = activeDetails.containerExtension ?? selectedItem?.containerExtension ?? "mp4";
     onPlay(
       createMoviePlaybackItem({
         source,
-        streamOrigin: navigation.streamOrigin,
+        streamOrigin,
         id: activeDetails.id,
         title: activeDetails.title,
         containerExtension: extension,
@@ -595,11 +631,18 @@ export function VodBrowser({
     startAt: number | null,
   ) {
     cancelPendingDirectResume();
-    if (!isActive || !activeDetails || !source || !navigation.streamOrigin) return;
+    if (!isActive || !activeDetails || !source) return;
+    const streamOrigin = streamOriginRef.current;
+    if (!streamOrigin) {
+      setDirectActionError(
+        providerPlaybackState.disabledReason ?? "Playback is unavailable until Onyx reconnects to the provider.",
+      );
+      return;
+    }
     onPlay(
       createEpisodePlaybackItem({
         source,
-        streamOrigin: navigation.streamOrigin,
+        streamOrigin,
         seriesId: activeDetails.id,
         seriesTitle: activeDetails.title,
         episode,
@@ -804,6 +847,20 @@ export function VodBrowser({
           ) : null}
         </div>
 
+        {providerPlaybackState.bannerMessage ? (
+          <div className="sidebar__notice vod-inline-notice" role="alert">
+            <span>{providerPlaybackState.bannerMessage}</span>
+            <button
+              type="button"
+              className="control-button vod-inline-notice__action"
+              disabled={!providerPlaybackState.canRetryConnection}
+              onClick={() => setProviderRetryTick((tick) => tick + 1)}
+            >
+              {navigation.loadingCategories ? "Retrying…" : "Retry connection"}
+            </button>
+          </div>
+        ) : null}
+
         <div
           className="panel vod-details__hero"
           style={
@@ -910,11 +967,19 @@ export function VodBrowser({
                     <button
                       type="button"
                       className="control-button control-button--primary vod-play-button"
+                      disabled={!providerPlaybackState.canPlay}
+                      title={providerPlaybackState.disabledReason ?? undefined}
                       onClick={() => playMovie(savedMoviePosition.position)}
                     >
                       ▶ Resume from {formatPosition(savedMoviePosition.position)}
                     </button>
-                    <button type="button" className="control-button" onClick={() => playMovie(null)}>
+                    <button
+                      type="button"
+                      className="control-button"
+                      disabled={!providerPlaybackState.canPlay}
+                      title={providerPlaybackState.disabledReason ?? undefined}
+                      onClick={() => playMovie(null)}
+                    >
                       Start over
                     </button>
                   </>
@@ -922,6 +987,8 @@ export function VodBrowser({
                   <button
                     type="button"
                     className="control-button control-button--primary vod-play-button"
+                    disabled={!providerPlaybackState.canPlay}
+                    title={providerPlaybackState.disabledReason ?? undefined}
                     onClick={() => playMovie(null)}
                   >
                     ▶ Play Movie
@@ -941,6 +1008,9 @@ export function VodBrowser({
                 <span>{isSelectedFavorite ? "Favorited" : "Add to Favorites"}</span>
               </button>
             </div>
+            {!providerPlaybackState.canPlay && providerPlaybackState.disabledReason ? (
+              <p className="vod-details__muted">{providerPlaybackState.disabledReason}</p>
+            ) : null}
           </div>
         </div>
 
@@ -998,6 +1068,8 @@ export function VodBrowser({
                           <button
                             type="button"
                             className="control-button control-button--primary"
+                            disabled={!providerPlaybackState.canPlay}
+                            title={providerPlaybackState.disabledReason ?? undefined}
                             onClick={() => playEpisode(episode, saved.position)}
                           >
                             ▶ Resume {formatPosition(saved.position)}
@@ -1005,6 +1077,8 @@ export function VodBrowser({
                           <button
                             type="button"
                             className="control-button"
+                            disabled={!providerPlaybackState.canPlay}
+                            title={providerPlaybackState.disabledReason ?? undefined}
                             onClick={() => playEpisode(episode, null)}
                           >
                             Start over
@@ -1014,6 +1088,8 @@ export function VodBrowser({
                         <button
                           type="button"
                           className="control-button control-button--primary"
+                          disabled={!providerPlaybackState.canPlay}
+                          title={providerPlaybackState.disabledReason ?? undefined}
                           onClick={() => playEpisode(episode, null)}
                         >
                           ▶ Play
@@ -1080,6 +1156,20 @@ export function VodBrowser({
       <div className="vod-live-region" role="status" aria-live="polite">
         {actionFeedback ? <div className="vod-feedback-pill">{actionFeedback}</div> : null}
       </div>
+
+      {providerPlaybackState.bannerMessage ? (
+        <div className="sidebar__notice vod-inline-notice" role="alert">
+          <span>{providerPlaybackState.bannerMessage}</span>
+          <button
+            type="button"
+            className="control-button vod-inline-notice__action"
+            disabled={!providerPlaybackState.canRetryConnection}
+            onClick={() => setProviderRetryTick((tick) => tick + 1)}
+          >
+            {navigation.loadingCategories ? "Retrying…" : "Retry connection"}
+          </button>
+        </div>
+      ) : null}
 
       {directActionError ? (
         <div className="sidebar__notice vod-inline-notice" role="alert">
@@ -1411,7 +1501,8 @@ export function VodBrowser({
                     <button
                       type="button"
                       className="control-button control-button--primary vod-card__resume-button"
-                      disabled={isResumingThis || !navigation.streamOrigin}
+                      disabled={isResumingThis || !providerPlaybackState.canPlay}
+                      title={!providerPlaybackState.canPlay ? (providerPlaybackState.disabledReason ?? undefined) : undefined}
                       onClick={() => {
                         void handleDirectResume(item, item.position);
                       }}
@@ -1770,6 +1861,8 @@ export function VodBrowser({
               type="button"
               role="menuitem"
               className="channel-context-menu__item"
+              disabled={!providerPlaybackState.canPlay}
+              title={!providerPlaybackState.canPlay ? (providerPlaybackState.disabledReason ?? undefined) : undefined}
               onClick={() => {
                 const run = contextMenu.resumeAction;
                 closeContextMenu(false);
@@ -1785,6 +1878,8 @@ export function VodBrowser({
               type="button"
               role="menuitem"
               className="channel-context-menu__item"
+              disabled={!providerPlaybackState.canPlay}
+              title={!providerPlaybackState.canPlay ? (providerPlaybackState.disabledReason ?? undefined) : undefined}
               onClick={() => {
                 const run = contextMenu.startOverAction;
                 closeContextMenu(false);
