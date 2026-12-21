@@ -4,24 +4,27 @@ import type { VodCatalogItem } from "../../domain/vod";
 const SAFE_ID = /^[A-Za-z0-9._-]{1,100}$/;
 const SAFE_EXTENSION = /^[A-Za-z0-9]{1,12}$/;
 const MAX_ARTWORK_URL_LENGTH = 1024;
+const SAFE_ARTWORK_QUERY_VALUE = /^[A-Za-z0-9._-]{1,24}$/;
 
-const SENSITIVE_QUERY_KEYS = new Set([
-  "username",
-  "user",
-  "password",
-  "passwd",
-  "pass",
-  "token",
-  "accesstoken",
-  "auth",
-  "key",
-  "apikey",
-  "authorization",
-  "credential",
-  "credentials",
-  "secret",
-  "signature",
-  "sig",
+/**
+ * Conservative allowlist of benign display-only query parameters permitted in
+ * persisted artwork URLs. Any other query parameter (including cloud presigned
+ * bearer parameters such as X-Amz-Signature / X-Amz-Credential /
+ * X-Amz-Security-Token) causes the artwork URL to be omitted from persisted
+ * metadata while transient in-session display remains separate.
+ */
+const SAFE_PERSISTED_ARTWORK_QUERY_KEYS = new Set([
+  "w",
+  "width",
+  "h",
+  "height",
+  "size",
+  "q",
+  "quality",
+  "format",
+  "fm",
+  "fit",
+  "dpr",
 ]);
 
 export function normalizeVodRating(rating: number | null | undefined): number | null {
@@ -108,11 +111,14 @@ export function sanitizeSafeVodArtworkUrl(value: unknown): string | null {
 
   const safeEntries: [string, string][] = [];
   for (const [key, entryValue] of parsed.searchParams.entries()) {
-    const normalizedKey = key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
-    if (SENSITIVE_QUERY_KEYS.has(normalizedKey)) {
+    const normalizedKey = key.trim().toLowerCase();
+    if (
+      !SAFE_PERSISTED_ARTWORK_QUERY_KEYS.has(normalizedKey) ||
+      !SAFE_ARTWORK_QUERY_VALUE.test(entryValue)
+    ) {
       return null;
     }
-    safeEntries.push([key, entryValue]);
+    safeEntries.push([normalizedKey, entryValue]);
   }
 
   parsed.search = "";
@@ -122,6 +128,16 @@ export function sanitizeSafeVodArtworkUrl(value: unknown): string | null {
   parsed.hash = "";
   const result = parsed.toString();
   return result.length <= MAX_ARTWORK_URL_LENGTH ? result : null;
+}
+
+export function resolveVodArtworkSrc(
+  src: string | null | undefined,
+  failedSrc: string | null,
+): string | null {
+  if (typeof src !== "string") return null;
+  const trimmed = src.trim();
+  if (trimmed.length === 0 || failedSrc === trimmed) return null;
+  return trimmed;
 }
 
 export function sanitizeSafeVodText(value: unknown, maxLength: number): string | null {

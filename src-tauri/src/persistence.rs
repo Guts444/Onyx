@@ -150,10 +150,14 @@ impl Store {
     pub fn write(&self, key: &str, value: &Value) -> Result<(), String> {
         Self::validate_key(key)?;
         let max_state_bytes = Self::max_state_bytes(key);
+        let mut prepared = value.clone();
+        if is_vod_library_key(key) {
+            sanitize_vod_library_covers(&mut prepared);
+        }
         let serialized = serde_json::to_vec(&StateEnvelope {
             format: ENVELOPE_MAGIC.to_string(),
             schema_version: CURRENT_SCHEMA_VERSION,
-            value: value.clone(),
+            value: prepared,
         })
         .map_err(|error| format!("Could not serialize the app state: {error}"))?;
         if contains_unsafe_credentials(key, &serialized) {
@@ -351,7 +355,7 @@ fn parse_state(key: &str, bytes: &[u8]) -> Result<ParsedState, String> {
         .map_err(|error| format!("Could not parse the app state: {error}"))?;
 
     if raw.get("format").and_then(Value::as_str) == Some(ENVELOPE_MAGIC) {
-        let envelope: StateEnvelope = serde_json::from_value(raw)
+        let mut envelope: StateEnvelope = serde_json::from_value(raw)
             .map_err(|error| format!("Could not validate the app state: {error}"))?;
         if envelope.schema_version != CURRENT_SCHEMA_VERSION {
             return Err(format!(
@@ -359,7 +363,10 @@ fn parse_state(key: &str, bytes: &[u8]) -> Result<ParsedState, String> {
                 envelope.schema_version
             ));
         }
-        let unsafe_legacy_playlist = value_contains_credentials(&envelope.value)
+        let stripped_vod_covers =
+            is_vod_library_key(key) && sanitize_vod_library_covers(&mut envelope.value);
+        let unsafe_legacy_playlist = stripped_vod_covers
+            || value_contains_credentials(&envelope.value)
             || value_contains_unsafe_epg_state(key, &envelope.value);
         return Ok(ParsedState {
             value: envelope.value,
@@ -429,6 +436,99 @@ fn is_epg_state_key(key: &str) -> bool {
         key,
         "iptv-player:epg-sources" | "iptv-player:epg-manual-matches"
     )
+}
+
+fn is_vod_library_key(key: &str) -> bool {
+    matches!(
+        key,
+        "iptv-player:vod-favorites" | "iptv-player:vod-positions" | "iptv-player:vod-history"
+    )
+}
+
+fn is_safe_persisted_vod_artwork_url(candidate: &str) -> bool {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 1024
+        || trimmed.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(trimmed) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    if contains_xtream_path(&url.path().to_ascii_lowercase()) {
+        return false;
+    }
+    if url.path_segments().is_some_and(|segments| {
+        let decoded = segments
+            .map(percent_decode_query_name)
+            .collect::<Option<Vec<_>>>();
+        match decoded {
+            None => true,
+            Some(parts) => {
+                parts.iter().any(|part| part.contains(['%', '/', '\\']))
+                    || parts.windows(4).any(|window| {
+                        matches!(
+                            window[0].to_ascii_lowercase().as_str(),
+                            "live" | "movie" | "series"
+                        ) && !window[1].is_empty()
+                            && !window[2].is_empty()
+                            && !window[3].is_empty()
+                    })
+            }
+        }
+    }) {
+        return false;
+    }
+    url.query_pairs().all(|(key, value)| {
+        matches!(
+            key.trim().to_ascii_lowercase().as_str(),
+            "w" | "width"
+                | "h"
+                | "height"
+                | "size"
+                | "q"
+                | "quality"
+                | "format"
+                | "fm"
+                | "fit"
+                | "dpr"
+        ) && !value.is_empty()
+            && value.len() <= 24
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    })
+}
+
+/// Strips unsafe or non-allowlisted artwork URLs from VOD library entries so a
+/// single bad cover never causes an entire favorites/history/positions library
+/// write to fail or an existing library on disk to be discarded.
+fn sanitize_vod_library_covers(value: &mut Value) -> bool {
+    let Some(entries) = value.as_object_mut() else {
+        return false;
+    };
+    let mut changed = false;
+    for entry in entries.values_mut() {
+        let Some(fields) = entry.as_object_mut() else {
+            continue;
+        };
+        let needs_strip = fields
+            .get("cover")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !is_safe_persisted_vod_artwork_url(url));
+        if needs_strip {
+            fields.insert("cover".to_string(), Value::Null);
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn read_bounded(path: &Path, max_state_bytes: usize) -> Result<Option<Vec<u8>>, String> {
@@ -523,7 +623,7 @@ fn malformed_text_contains_sensitive_assignment(text: &str) -> bool {
             return false;
         };
         !value.is_empty()
-            && percent_decode_query_name(name).is_some_and(|name| is_sensitive_name(&name))
+            && percent_decode_query_name(name).is_some_and(|name| is_sensitive_query_name(&name))
     })
 }
 
@@ -554,8 +654,13 @@ fn percent_decode_query_name(encoded: &str) -> Option<String> {
 }
 
 fn is_sensitive_name(name: &str) -> bool {
+    let normalized = name
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        normalized.as_str(),
         "password"
             | "passwd"
             | "pass"
@@ -565,12 +670,43 @@ fn is_sensitive_name(name: &str) -> bool {
             | "credentials"
             | "authorization"
             | "token"
-            | "access_token"
             | "accesstoken"
+            | "securitytoken"
+            | "sessiontoken"
+            | "idtoken"
+            | "refreshtoken"
             | "auth"
-            | "api_key"
             | "apikey"
+            | "secret"
+            | "signature"
+            | "sig"
+            | "xamzsignature"
+            | "xamzcredential"
+            | "xamzsecuritytoken"
+            | "xgoogsignature"
+            | "xgoogcredential"
+            | "awsaccesskeyid"
+            | "googleaccessid"
+            | "keypairid"
+            | "wmsauthsign"
+            | "hdnts"
+            | "hdnea"
     )
+}
+
+fn is_sensitive_query_name(name: &str) -> bool {
+    if is_sensitive_name(name) {
+        return true;
+    }
+    let normalized = name
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    normalized.starts_with("xamz")
+        || normalized.starts_with("xgoog")
+        || normalized.starts_with("xms")
+        || matches!(normalized.as_str(), "policy" | "expires" | "key")
 }
 
 fn value_contains_unsafe_epg_state(key: &str, value: &Value) -> bool {
@@ -663,7 +799,7 @@ fn embedded_urls_contain_credentials(text: &str) -> bool {
                 || url.password().is_some()
                 || url
                     .query_pairs()
-                    .any(|(name, value)| !value.is_empty() && is_sensitive_name(&name))
+                    .any(|(name, value)| !value.is_empty() && is_sensitive_query_name(&name))
                 || contains_xtream_path(&url.path().to_ascii_lowercase())
         })
     })
@@ -2005,5 +2141,91 @@ mod tests {
             handle.join().unwrap();
         }
         assert!(store.read("shared").unwrap().exists);
+    }
+
+    #[test]
+    fn vod_library_write_strips_signed_covers_without_losing_valid_entries() {
+        let directory = TestDirectory::new("vod-signed-cover-strip");
+        let store = Store::new(directory.0.clone());
+        let signed = "https://cdn.example/poster.jpg?X-Amz-Signature=sigfixture&X-Amz-Credential=credfixture&X-Amz-Security-Token=tokfixture";
+        let safe = "https://cdn.example/ok.jpg?w=300";
+
+        for key in [
+            "iptv-player:vod-favorites",
+            "iptv-player:vod-positions",
+            "iptv-player:vod-history",
+        ] {
+            let payload = json!({
+                "srcA|movie|1": {
+                    "title": "Signed Cover Entry",
+                    "cover": signed
+                },
+                "srcA|movie|2": {
+                    "title": "Clean Cover Entry",
+                    "cover": safe
+                }
+            });
+            store.write(key, &payload).expect("write should succeed");
+            let raw_bytes = fs::read_to_string(store.path(key)).unwrap();
+            assert!(!raw_bytes.contains("X-Amz-Signature"));
+            assert!(!raw_bytes.contains("X-Amz-Credential"));
+            assert!(!raw_bytes.contains("X-Amz-Security-Token"));
+
+            let loaded = store.read(key).unwrap();
+            let value = loaded.value.unwrap();
+            assert_eq!(value["srcA|movie|1"]["cover"], Value::Null);
+            assert_eq!(value["srcA|movie|2"]["cover"], json!(safe));
+            assert_eq!(value["srcA|movie|1"]["title"], json!("Signed Cover Entry"));
+            assert!(!loaded.requires_safe_rewrite);
+        }
+    }
+
+    #[test]
+    fn signed_params_outside_vod_covers_are_rejected_and_legacy_vod_cover_rewrites_safely() {
+        let directory = TestDirectory::new("vod-signed-reject-and-legacy");
+        let store = Store::new(directory.0.clone());
+        let signed = "https://cdn.example/poster.jpg?X-Amz-Signature=sigfixture&X-Amz-Credential=credfixture&X-Amz-Security-Token=tokfixture";
+
+        // A non-cover field or non-VOD key carrying signed parameters must still fail.
+        assert!(store
+            .write(
+                "iptv-player:vod-favorites",
+                &json!({
+                    "srcA|movie|1": {
+                        "title": signed,
+                        "cover": null
+                    }
+                })
+            )
+            .is_err());
+        assert!(store
+            .write("settings", &json!({ "artwork": signed }))
+            .is_err());
+
+        // An existing on-disk VOD library file with a signed cover must load cleanly
+        // with the bad cover nulled and require_safe_rewrite set instead of discarding the library.
+        let key = "iptv-player:vod-favorites";
+        let legacy_envelope = json!({
+            "format": ENVELOPE_MAGIC,
+            "schemaVersion": CURRENT_SCHEMA_VERSION,
+            "value": {
+                "srcA|movie|1": {
+                    "title": "Kept Favorite",
+                    "cover": signed
+                }
+            }
+        });
+        fs::write(
+            store.path(key),
+            serde_json::to_vec(&legacy_envelope).unwrap(),
+        )
+        .unwrap();
+
+        let loaded = store.read(key).unwrap();
+        assert!(loaded.exists);
+        assert!(loaded.requires_safe_rewrite);
+        let value = loaded.value.unwrap();
+        assert_eq!(value["srcA|movie|1"]["title"], json!("Kept Favorite"));
+        assert_eq!(value["srcA|movie|1"]["cover"], Value::Null);
     }
 }

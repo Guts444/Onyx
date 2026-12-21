@@ -10,7 +10,7 @@ Onyx processes information that you provide so it can load and play media, inclu
 
 ## Where data is stored
 
-Application settings, credential-free source metadata, guide caches, Live TV favorites and recents, on-demand favorites, bounded on-demand resume positions and recently watched history (using credential-free IDs and safe display metadata only — never stream URLs, playback objects, or sensitive artwork parameters), and playback state are stored locally on your Windows device. Xtream passwords and remote playlist and guide URLs are stored separately in Windows Credential Manager.
+Application settings, credential-free source metadata, guide caches, Live TV favorites and recents, on-demand favorites, bounded on-demand resume positions and recently watched history (using credential-free IDs and safe display metadata only — never stream URLs, playback objects, or signed/unallowlisted artwork query parameters), and playback state are stored locally on your Windows device. Xtream passwords and remote playlist and guide URLs are stored separately in Windows Credential Manager.
 
 Onyx does not send this information to the developer. When you configure a remote playlist, guide, stream, or Xtream service, Onyx connects directly from your device to the address or service you supplied. Those third-party services process requests under their own terms and privacy policies.
 

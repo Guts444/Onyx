@@ -33,7 +33,12 @@ import {
   vodPositionKey,
   type VodPositionStore,
 } from "./positions.ts";
-import { formatVodRating, normalizeVodRating, sanitizeSafeVodArtworkUrl } from "./model.ts";
+import {
+  formatVodRating,
+  normalizeVodRating,
+  resolveVodArtworkSrc,
+  sanitizeSafeVodArtworkUrl,
+} from "./model.ts";
 
 function makeSource(id: string, name: string): SavedXtreamSource {
   return {
@@ -470,10 +475,23 @@ test("favorites are never silently evicted and history is bounded with credentia
 
 test("artwork sanitizer and rating normalization reject unsafe URLs and zero ratings", () => {
   const userinfoUrl = ["https://", "demo", ":", "sample", "@cdn.example/p.jpg"].join("");
-  assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?size=large"), "https://cdn.example/p.jpg?size=large");
+  const awsSignedUrl =
+    "https://cdn.example/p.jpg?X-Amz-Signature=fixture&X-Amz-Credential=fixture&X-Amz-Security-Token=fixture";
+  assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg"), "https://cdn.example/p.jpg");
+  assert.equal(
+    sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?size=large&w=300"),
+    "https://cdn.example/p.jpg?size=large&w=300",
+  );
   assert.equal(sanitizeSafeVodArtworkUrl(userinfoUrl), null);
   assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/movie/u/p/1.jpg"), null);
   assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?api_key=abc"), null);
+  assert.equal(sanitizeSafeVodArtworkUrl(awsSignedUrl), null);
+  assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?Policy=abc&Key-Pair-Id=def"), null);
+  assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?unknownParam=1"), null);
+  assert.equal(
+    sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?size=way-too-long-token-value-1234567890"),
+    null,
+  );
   assert.equal(sanitizeSafeVodArtworkUrl("javascript:alert(1)"), null);
 
   assert.equal(normalizeVodRating(0), null);
@@ -482,6 +500,166 @@ test("artwork sanitizer and rating normalization reject unsafe URLs and zero rat
   assert.equal(normalizeVodRating(7.2), 7.2);
   assert.equal(formatVodRating(0), null);
   assert.equal(formatVodRating(8.24), "8.2");
+
+  // Broken-image fallback state resets automatically when artwork URL changes.
+  assert.equal(resolveVodArtworkSrc(null, null), null);
+  assert.equal(resolveVodArtworkSrc("https://cdn.example/a.jpg", null), "https://cdn.example/a.jpg");
+  assert.equal(resolveVodArtworkSrc("https://cdn.example/a.jpg", "https://cdn.example/a.jpg"), null);
+  assert.equal(
+    resolveVodArtworkSrc("https://cdn.example/b.jpg", "https://cdn.example/a.jpg"),
+    "https://cdn.example/b.jpg",
+  );
+});
+
+test("signed artwork parameters are omitted across creation, enrichment, revival, and serialized stores", () => {
+  const signedCover =
+    "https://cdn.example/poster.jpg?X-Amz-Signature=sigfixture&X-Amz-Credential=credfixture&X-Amz-Security-Token=tokfixture";
+  const safeCover = "https://cdn.example/poster-clean.jpg?w=300";
+
+  // Favorites: creation, enrichment, revival
+  let favorites = toggleVodFavorite(
+    {},
+    {
+      sourceId: SOURCE_A.id,
+      kind: "movie",
+      id: "70",
+      title: "Signed Film",
+      cover: signedCover,
+    },
+    10,
+  );
+  assert.equal(favorites[`${SOURCE_A.id}|movie|70`].cover, null);
+  // Inject a tainted cover to simulate pre-hardening persisted state and verify revival + enrichment strip it.
+  const taintedFavorites = {
+    [`${SOURCE_A.id}|movie|70`]: {
+      ...favorites[`${SOURCE_A.id}|movie|70`],
+      cover: signedCover,
+    },
+  };
+  assert.equal(reviveVodFavorites(taintedFavorites)[`${SOURCE_A.id}|movie|70`].cover, null);
+  favorites = enrichVodFavoritesFromCatalog(taintedFavorites, SOURCE_A.id, "movie", [
+    {
+      id: "70",
+      title: "Signed Film",
+      categoryId: "1",
+      cover: signedCover,
+      plot: null,
+      rating: 7.1,
+      year: "2025",
+      containerExtension: "mp4",
+      added: null,
+    },
+  ]);
+  assert.equal(favorites[`${SOURCE_A.id}|movie|70`].cover, null);
+  favorites = enrichVodFavoritesFromDetails(
+    taintedFavorites,
+    SOURCE_A.id,
+    {
+      kind: "movie",
+      id: "70",
+      title: "Signed Film",
+      plot: null,
+      cover: signedCover,
+      backdrop: null,
+      rating: 7.1,
+      year: "2025",
+      genre: null,
+      cast: null,
+      director: null,
+      durationSecs: 5000,
+      containerExtension: "mp4",
+      seasons: [],
+    },
+    "1",
+  );
+  assert.equal(favorites[`${SOURCE_A.id}|movie|70`].cover, null);
+
+  // Positions: creation, enrichment, revival
+  const movieItem = createMoviePlaybackItem({
+    source: SOURCE_A,
+    streamOrigin: "https://stream-a.example",
+    id: "70",
+    title: "Signed Film",
+    containerExtension: "mp4",
+    cover: signedCover,
+    durationSecs: 5000,
+  });
+  let positions = commitVodPlaybackPosition({}, movieItem, 120, 5000, 100);
+  assert.equal(positions[`${SOURCE_A.id}|movie|70`].cover, undefined);
+  const taintedPositions: VodPositionStore = {
+    [`${SOURCE_A.id}|movie|70`]: {
+      ...positions[`${SOURCE_A.id}|movie|70`],
+      cover: signedCover,
+    },
+  };
+  assert.equal(reviveVodPositions(taintedPositions)[`${SOURCE_A.id}|movie|70`].cover, undefined);
+  positions = enrichVodPositionsFromCatalog(taintedPositions, SOURCE_A.id, "movie", [
+    {
+      id: "70",
+      title: "Signed Film",
+      categoryId: "1",
+      cover: signedCover,
+      plot: null,
+      rating: 7.1,
+      year: "2025",
+      containerExtension: "mp4",
+      added: null,
+    },
+  ]);
+  assert.equal(positions[`${SOURCE_A.id}|movie|70`].cover, undefined);
+  positions = enrichVodPositionsFromDetails(
+    taintedPositions,
+    SOURCE_A.id,
+    {
+      kind: "movie",
+      id: "70",
+      title: "Signed Film",
+      plot: null,
+      cover: signedCover,
+      backdrop: null,
+      rating: 7.1,
+      year: "2025",
+      genre: null,
+      cast: null,
+      director: null,
+      durationSecs: 5000,
+      containerExtension: "mp4",
+      seasons: [],
+    },
+    "1",
+  );
+  assert.equal(positions[`${SOURCE_A.id}|movie|70`].cover, undefined);
+
+  // History: creation, enrichment, revival
+  let history = recordVodHistory({}, movieItem, 100);
+  assert.equal(history[`${SOURCE_A.id}|movie|70`].cover, null);
+  const taintedHistory: VodHistoryStore = {
+    [`${SOURCE_A.id}|movie|70`]: {
+      ...history[`${SOURCE_A.id}|movie|70`],
+      cover: signedCover,
+    },
+  };
+  assert.equal(reviveVodHistory(taintedHistory)[`${SOURCE_A.id}|movie|70`].cover, null);
+  history = enrichVodHistoryFromCatalog(taintedHistory, SOURCE_A.id, "movie", [
+    {
+      id: "70",
+      title: "Signed Film",
+      categoryId: "1",
+      cover: safeCover,
+      plot: null,
+      rating: 7.1,
+      year: "2025",
+      containerExtension: "mp4",
+      added: null,
+    },
+  ]);
+  assert.equal(history[`${SOURCE_A.id}|movie|70`].cover, safeCover);
+
+  // Verify serialized JSON across all three stores contains zero signed token fragments.
+  const serializedAll = JSON.stringify({ favorites, positions, history });
+  for (const forbidden of ["X-Amz-Signature", "X-Amz-Credential", "X-Amz-Security-Token", "sigfixture"]) {
+    assert.equal(serializedAll.includes(forbidden), false);
+  }
 });
 
 test("catalog and details enrichment update existing favorites and history cleanly", () => {

@@ -200,31 +200,7 @@ fn public_url(value: Option<&Value>) -> Option<String> {
     }
     let safe_pairs = url
         .query_pairs()
-        .filter(|(key, _)| {
-            let normalized_key = key
-                .chars()
-                .filter(|character| character.is_ascii_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect::<String>();
-            !matches!(
-                normalized_key.as_str(),
-                "username"
-                    | "user"
-                    | "password"
-                    | "pass"
-                    | "token"
-                    | "accesstoken"
-                    | "auth"
-                    | "key"
-                    | "apikey"
-                    | "authorization"
-                    | "credential"
-                    | "credentials"
-                    | "secret"
-                    | "signature"
-                    | "sig"
-            )
-        })
+        .filter(|(key, _)| !is_sensitive_artwork_query_key(key))
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect::<Vec<_>>();
     url.set_query(None);
@@ -232,6 +208,48 @@ fn public_url(value: Option<&Value>) -> Option<String> {
         url.query_pairs_mut().extend_pairs(safe_pairs);
     }
     Some(url.to_string())
+}
+
+fn is_sensitive_artwork_query_key(key: &str) -> bool {
+    let normalized_key = key
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect::<String>();
+    normalized_key.starts_with("xamz")
+        || normalized_key.starts_with("xgoog")
+        || normalized_key.starts_with("xms")
+        || matches!(
+            normalized_key.as_str(),
+            "username"
+                | "user"
+                | "password"
+                | "passwd"
+                | "pass"
+                | "token"
+                | "accesstoken"
+                | "securitytoken"
+                | "sessiontoken"
+                | "idtoken"
+                | "refreshtoken"
+                | "auth"
+                | "key"
+                | "apikey"
+                | "authorization"
+                | "credential"
+                | "credentials"
+                | "secret"
+                | "signature"
+                | "sig"
+                | "awsaccesskeyid"
+                | "googleaccessid"
+                | "policy"
+                | "keypairid"
+                | "expires"
+                | "wmsauthsign"
+                | "hdnts"
+                | "hdnea"
+        )
 }
 
 fn rating(value: Option<&Value>) -> Option<f64> {
@@ -576,7 +594,7 @@ mod tests {
     #[test]
     fn artwork_urls_remove_sensitive_query_values_and_reject_xtream_stream_paths() {
         let sanitized = public_url(Some(&json!(
-            "https://images.example/poster.jpg?api_key=private&size=large&signature=secret&authorization=bearer&credential=hidden"
+            "https://images.example/poster.jpg?api_key=private&size=large&signature=secret&authorization=bearer&credential=hidden&X-Amz-Signature=sig&X-Amz-Credential=cred&X-Amz-Security-Token=tok&Policy=pol&Key-Pair-Id=kpid"
         )))
         .expect("safe artwork URL");
         assert_eq!(sanitized, "https://images.example/poster.jpg?size=large");

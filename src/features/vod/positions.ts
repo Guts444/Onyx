@@ -220,7 +220,9 @@ export function enrichVodPositionsFromCatalog(
       if (!key || !(key in store)) continue;
       const existing = (next ?? store)[key];
       const merged: VodPositionEntry = {
-        ...existing,
+        position: existing.position,
+        duration: existing.duration,
+        updatedAt: existing.updatedAt,
         ...mergeMetadata(existing, {
           title: item.title,
           categoryId: item.categoryId || undefined,
@@ -247,7 +249,9 @@ export function enrichVodPositionsFromCatalog(
     const series = seriesById.get(existing.seriesId);
     if (!series) continue;
     const merged: VodPositionEntry = {
-      ...existing,
+      position: existing.position,
+      duration: existing.duration,
+      updatedAt: existing.updatedAt,
       ...mergeMetadata(existing, {
         seriesTitle: series.title,
         categoryId: series.categoryId || undefined,
@@ -282,7 +286,9 @@ export function enrichVodPositionsFromDetails(
     if (!key || !(key in store)) return store;
     const existing = store[key];
     const merged: VodPositionEntry = {
-      ...existing,
+      position: existing.position,
+      duration: existing.duration,
+      updatedAt: existing.updatedAt,
       ...mergeMetadata(existing, {
         title: details.title,
         categoryId: categoryId ?? existing.categoryId,
@@ -304,7 +310,9 @@ export function enrichVodPositionsFromDetails(
       if (!key || !(key in store)) continue;
       const existing = (next ?? store)[key];
       const merged: VodPositionEntry = {
-        ...existing,
+        position: existing.position,
+        duration: existing.duration,
+        updatedAt: existing.updatedAt,
         ...mergeMetadata(existing, {
           title: `${details.title} — ${episode.title}`,
           seriesId: details.id,

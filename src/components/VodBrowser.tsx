@@ -44,6 +44,7 @@ import {
 import { filterVodCatalog, formatVodRating } from "../features/vod/model";
 import { vodPositionKey, type VodPositionStore } from "../features/vod/positions";
 import { createVodResumeCoordinator } from "../features/vod/resumeCoordinator";
+import { VodArtworkImage } from "./VodArtworkImage";
 
 interface VodBrowserProps {
   kind: VodKind;
@@ -811,17 +812,15 @@ export function VodBrowser({
               : undefined
           }
         >
-          {activeDetails?.cover ?? selectedItem.cover ? (
-            <img
-              className="vod-details__poster"
-              src={activeDetails?.cover ?? selectedItem.cover ?? ""}
-              alt=""
-            />
-          ) : (
-            <div className="vod-details__poster vod-poster-placeholder">
-              {selectedItem.title.slice(0, 1)}
-            </div>
-          )}
+          <VodArtworkImage
+            className="vod-details__poster"
+            src={activeDetails?.cover ?? selectedItem.cover}
+            fallback={
+              <div className="vod-details__poster vod-poster-placeholder">
+                {selectedItem.title.slice(0, 1)}
+              </div>
+            }
+          />
 
           <div className="vod-details__copy">
             <span className="sidebar__eyebrow">{kind === "movie" ? "Movie" : "TV Show"}</span>
@@ -970,11 +969,11 @@ export function VodBrowser({
                   const saved = episodeKey ? positions[episodeKey] ?? null : null;
                   return (
                     <article key={episode.id} className="vod-episode-card">
-                      {episode.cover ? (
-                        <img src={episode.cover} alt="" loading="lazy" />
-                      ) : (
-                        <div className="vod-episode-card__placeholder">E{episode.episode}</div>
-                      )}
+                      <VodArtworkImage
+                        src={episode.cover}
+                        loading="lazy"
+                        fallback={<div className="vod-episode-card__placeholder">E{episode.episode}</div>}
+                      />
                       <div>
                         <span className="sidebar__eyebrow">
                           Season {episode.season}, Episode {episode.episode}
@@ -1194,11 +1193,11 @@ export function VodBrowser({
                       onClick={() => openSelectedTitle(catalogItem)}
                     >
                       <div className="vod-card__poster">
-                        {item.cover ? (
-                          <img src={item.cover} alt="" loading="lazy" />
-                        ) : (
-                          <span className="vod-card__initial">{item.title.slice(0, 1)}</span>
-                        )}
+                        <VodArtworkImage
+                          src={item.cover}
+                          loading="lazy"
+                          fallback={<span className="vod-card__initial">{item.title.slice(0, 1)}</span>}
+                        />
                         {ratingLabel ? <span className="vod-card__rating">★ {ratingLabel}</span> : null}
                         {savedMovie ? (
                           <div
@@ -1355,11 +1354,11 @@ export function VodBrowser({
                       }}
                     >
                       <div className="vod-card__poster">
-                        {item.cover ? (
-                          <img src={item.cover} alt="" loading="lazy" />
-                        ) : (
-                          <span className="vod-card__initial">{item.title.slice(0, 1)}</span>
-                        )}
+                        <VodArtworkImage
+                          src={item.cover}
+                          loading="lazy"
+                          fallback={<span className="vod-card__initial">{item.title.slice(0, 1)}</span>}
+                        />
                         {ratingLabel ? <span className="vod-card__rating">★ {ratingLabel}</span> : null}
                         <div
                           className="vod-card__progress-track"
@@ -1527,11 +1526,11 @@ export function VodBrowser({
                       onClick={() => openSelectedTitle(catalogItem)}
                     >
                       <div className="vod-card__poster">
-                        {item.cover ? (
-                          <img src={item.cover} alt="" loading="lazy" />
-                        ) : (
-                          <span className="vod-card__initial">{item.title.slice(0, 1)}</span>
-                        )}
+                        <VodArtworkImage
+                          src={item.cover}
+                          loading="lazy"
+                          fallback={<span className="vod-card__initial">{item.title.slice(0, 1)}</span>}
+                        />
                         {ratingLabel ? <span className="vod-card__rating">★ {ratingLabel}</span> : null}
                         {savedPos ? (
                           <div
@@ -1669,11 +1668,11 @@ export function VodBrowser({
                       onClick={() => openSelectedTitle(item)}
                     >
                       <div className="vod-card__poster">
-                        {item.cover ? (
-                          <img src={item.cover} alt="" loading="lazy" />
-                        ) : (
-                          <span className="vod-card__initial">{item.title.slice(0, 1)}</span>
-                        )}
+                        <VodArtworkImage
+                          src={item.cover}
+                          loading="lazy"
+                          fallback={<span className="vod-card__initial">{item.title.slice(0, 1)}</span>}
+                        />
                         {ratingLabel ? <span className="vod-card__rating">★ {ratingLabel}</span> : null}
                         {savedMovie ? (
                           <div
