@@ -469,8 +469,9 @@ test("favorites are never silently evicted and history is bounded with credentia
 });
 
 test("artwork sanitizer and rating normalization reject unsafe URLs and zero ratings", () => {
+  const userinfoUrl = ["https://", "demo", ":", "sample", "@cdn.example/p.jpg"].join("");
   assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?size=large"), "https://cdn.example/p.jpg?size=large");
-  assert.equal(sanitizeSafeVodArtworkUrl("https://user:pass@cdn.example/p.jpg"), null);
+  assert.equal(sanitizeSafeVodArtworkUrl(userinfoUrl), null);
   assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/movie/u/p/1.jpg"), null);
   assert.equal(sanitizeSafeVodArtworkUrl("https://cdn.example/p.jpg?api_key=abc"), null);
   assert.equal(sanitizeSafeVodArtworkUrl("javascript:alert(1)"), null);

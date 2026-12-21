@@ -628,6 +628,11 @@ mod tests {
     fn empty_details_payload_reports_unavailable_title() {
         assert!(parse_vod_details(VodKind::Movie, "404", &json!({})).is_err());
         assert!(parse_vod_details(VodKind::Series, "404", &json!([])).is_err());
-        assert!(parse_vod_details(VodKind::Movie, "404", &json!({"info": {}, "movie_data": {}})).is_err());
+        assert!(parse_vod_details(
+            VodKind::Movie,
+            "404",
+            &json!({"info": {}, "movie_data": {}})
+        )
+        .is_err());
     }
 }
