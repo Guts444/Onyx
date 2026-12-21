@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { EpgDirectoryChannel, EpgResolvedGuide } from "../domain/epg";
 import type { Channel } from "../domain/iptv";
 import { searchEpgChannelsForChannel } from "../features/epg/matching";
@@ -25,14 +25,23 @@ export function ChannelEpgMatchDialog({
   onClearMatch,
 }: ChannelEpgMatchDialogProps) {
   const [searchQuery, setSearchQuery] = useState("");
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!isOpen || !channel) {
       setSearchQuery("");
-      return;
+      return undefined;
     }
 
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSearchQuery(channel.tvgName ?? channel.name);
+    const frameId = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      previousFocusRef.current?.focus();
+    };
   }, [channel, isOpen]);
 
   const visibleChannels = useMemo(() => {
@@ -55,6 +64,13 @@ export function ChannelEpgMatchDialog({
         aria-modal="true"
         aria-labelledby="epg-match-title"
         onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          }
+        }}
       >
         <header className="settings-drawer__header">
           <div>
@@ -63,7 +79,7 @@ export function ChannelEpgMatchDialog({
             <p>Pick the guide entry that should drive now and next data for this channel. Enabled guide feeds are combined below so you can choose the correct country or provider listing.</p>
           </div>
 
-          <button type="button" className="settings-close" onClick={onClose} aria-label="Close guide matcher">
+          <button ref={closeButtonRef} type="button" className="settings-close" onClick={onClose} aria-label="Close guide matcher">
             Close
           </button>
         </header>

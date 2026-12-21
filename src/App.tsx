@@ -89,6 +89,7 @@ import {
 } from "./features/epg/secrets";
 import { getErrorMessage } from "./features/errors/messages";
 import { DEFAULT_PLAYER_VOLUME, useMpvPlayer } from "./features/player/mpv";
+import { resolveLivePlaybackPresentation } from "./features/player/liveStatus";
 import {
   commitIfCurrentPlaybackRevision,
   LatestPlaybackOperationCoordinator,
@@ -529,6 +530,7 @@ function App() {
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [tunedChannelId, setTunedChannelId] = useState<string | null>(null);
   const [sourceBusy, setSourceBusy] = useState<SourceBusyState | null>(null);
   const [sourceProgress, setSourceProgress] = useState<SourceProgressState | null>(null);
   const [channelRenderLimit, setChannelRenderLimit] = useState(CHANNEL_RENDER_INITIAL_LIMIT);
@@ -1394,6 +1396,9 @@ function App() {
       setActiveSourceId(nextSourceId);
       setPlaylist(importedPlaylist);
       setSelectedChannelId(nextSelectedChannelId);
+      if (!options?.keepPlaybackRunning) {
+        setTunedChannelId(null);
+      }
       setActiveGroup(ALL_CHANNELS_GROUP_ID);
       setSearchQuery("");
       setMessage(notCachedNotice);
@@ -1849,6 +1854,7 @@ function App() {
   async function handleSelectChannel(channel: Channel) {
     cancelStartupPlaybackRestore();
     setSelectedChannelId(channel.id);
+    setTunedChannelId(channel.id);
     persistSelectedChannel(channel.id);
     setRecentIds((currentIds) => pushRecentId(currentIds, channel.id));
 
@@ -1925,6 +1931,7 @@ function App() {
 
     const isCurrentSwitch = () => sectionSwitchGenerationRef.current === generation;
     setSelectedChannelId(channelToResume.id);
+    setTunedChannelId(channelToResume.id);
     persistSelectedChannel(channelToResume.id);
     setRecentIds((currentIds) => pushRecentId(currentIds, channelToResume.id));
 
@@ -2094,6 +2101,7 @@ function App() {
         ) ?? null
       : null;
     if (channel) {
+      setTunedChannelId(channel.id);
       await playCanonicalChannel(channel);
     }
   }
@@ -2407,6 +2415,7 @@ function App() {
       startTransition(() => {
         setPlaylist(null);
         setSelectedChannelId(null);
+        setTunedChannelId(null);
         setActiveGroup(null);
         setSearchQuery("");
       });
@@ -2686,6 +2695,16 @@ function App() {
       : null;
   const selectedChannel =
     (selectedChannelId !== null ? channelsById.get(selectedChannelId) : null) ?? channels[0] ?? null;
+  const tunedChannel = tunedChannelId !== null ? channelsById.get(tunedChannelId) ?? null : null;
+  const livePlayback = useMemo(
+    () =>
+      resolveLivePlaybackPresentation({
+        player,
+        tunedChannel,
+        selectedChannel,
+      }),
+    [player, selectedChannel, tunedChannel],
+  );
   const normalizedSearchQuery = deferredSearchQuery.trim().toLowerCase();
   const guideWindowStartMs = useMemo(() => {
     const slotDurationMs = GUIDE_SLOT_MINUTES * 60 * 1000;
@@ -3082,6 +3101,7 @@ function App() {
   }, [visibleChannels.length]);
 
   const selectedGuide = selectedChannel ? getGuideByChannelId(selectedChannel.id) ?? null : null;
+  const playbackGuide = livePlayback.channel ? getGuideByChannelId(livePlayback.channel.id) ?? null : null;
   const visibleEpgChannelKeys = useMemo(() => {
     const keys = new Set<string>();
 
@@ -3100,9 +3120,8 @@ function App() {
   }, [renderedChannels, resolvedEpgMatchesByChannelId, selectedGuide]);
   const visibleEpgChannelKeysKey = visibleEpgChannelKeys.join("\u0001");
   const favoritesCount = favoriteChannels.length;
-  const activeGroupLabel = normalizedSearchQuery.length > 0
-      ? "Search results"
-      : activeGroup === FAVORITES_GROUP_ID
+  const selectedGroupLabel =
+    activeGroup === FAVORITES_GROUP_ID
       ? "Favorites"
       : activeGroup === ALL_CHANNELS_GROUP_ID
       ? "All channels"
@@ -3456,6 +3475,7 @@ function App() {
     startupPlaybackRestoreKeyRef.current = restoreKey;
     startupPlaybackRestoreCompletedRef.current = true;
     setSelectedChannelId(channelToResume.id);
+    setTunedChannelId(channelToResume.id);
     persistSelectedChannel(channelToResume.id);
     setRecentIds((currentIds) => pushRecentId(currentIds, channelToResume.id));
 
@@ -3719,12 +3739,15 @@ function App() {
                   onFullscreen={() => { void runLiveTransition("fullscreen"); }}
                 />
               }
-              activeGroupLabel={activeGroupLabel}
+              hasLoadedSource={playlist !== null}
+              enabledChannelCount={enabledChannels.length}
+              isFavoritesView={isFavoritesGroupActive}
+              selectedGroupLabel={selectedGroupLabel}
               playlistName={playlistDisplayName}
               channels={renderedChannels}
               totalChannelCount={visibleChannels.length}
-              selectedChannel={selectedChannel}
-              selectedGuide={selectedGuide}
+              playback={livePlayback}
+              playbackGuide={playbackGuide}
               selectedChannelId={selectedChannel?.id ?? null}
               favoriteIdSet={favoriteIdSet}
               getGuideByChannelId={getGuideByChannelId}
@@ -3742,6 +3765,7 @@ function App() {
               }}
               onToggleFavorite={handleToggleFavorite}
               onOpenEpgMatcher={handleOpenEpgMatcher}
+              onClearSearch={() => setSearchQuery("")}
               onLoadMoreChannels={handleLoadMoreVisibleChannels}
             />
             ) : null}

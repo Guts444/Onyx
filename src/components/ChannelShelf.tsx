@@ -1,7 +1,9 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type ReactNode,
   type UIEvent,
@@ -12,15 +14,22 @@ import {
   type EpgResolvedGuide,
 } from "../domain/epg";
 import type { Channel } from "../domain/iptv";
+import {
+  resolveLiveEmptyState,
+  type LivePlaybackPresentation,
+} from "../features/player/liveStatus";
 
 interface ChannelShelfProps {
   preview: ReactNode;
-  activeGroupLabel: string | null;
+  hasLoadedSource: boolean;
+  enabledChannelCount: number;
+  isFavoritesView: boolean;
+  selectedGroupLabel: string | null;
   playlistName: string | null;
   channels: Channel[];
   totalChannelCount: number;
-  selectedChannel: Channel | null;
-  selectedGuide: EpgResolvedGuide | null;
+  playback: LivePlaybackPresentation;
+  playbackGuide: EpgResolvedGuide | null;
   selectedChannelId: string | null;
   favoriteIdSet: Set<string>;
   getGuideByChannelId: (channelId: string) => EpgResolvedGuide | null;
@@ -36,6 +45,7 @@ interface ChannelShelfProps {
   onSelectChannel: (channel: Channel) => void;
   onToggleFavorite: (channelId: string) => void;
   onOpenEpgMatcher: (channel: Channel) => void;
+  onClearSearch: () => void;
   onLoadMoreChannels: () => void;
 }
 
@@ -52,6 +62,8 @@ interface ContextMenuState {
   channel: Channel;
   x: number;
   y: number;
+  openedByKeyboard: boolean;
+  returnFocusTo: HTMLElement | null;
 }
 
 const GUIDE_SLOT_MINUTES = 30;
@@ -165,12 +177,15 @@ function buildGuideSegments(
 
 export function ChannelShelf({
   preview,
-  activeGroupLabel,
+  hasLoadedSource,
+  enabledChannelCount,
+  isFavoritesView,
+  selectedGroupLabel,
   playlistName,
   channels,
   totalChannelCount,
-  selectedChannel,
-  selectedGuide,
+  playback,
+  playbackGuide,
   selectedChannelId,
   favoriteIdSet,
   getGuideByChannelId,
@@ -186,10 +201,36 @@ export function ChannelShelf({
   onSelectChannel,
   onToggleFavorite,
   onOpenEpgMatcher,
+  onClearSearch,
   onLoadMoreChannels,
 }: ChannelShelfProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
   const hasMoreChannels = channels.length < totalChannelCount;
+  const trimmedSearch = searchQuery.trim();
+  const emptyState = useMemo(
+    () =>
+      resolveLiveEmptyState({
+        hasLoadedSource,
+        enabledChannelCount,
+        matchingChannelCount: totalChannelCount,
+        isFavoritesView,
+        searchQuery,
+        selectedGroupLabel,
+      }),
+    [
+      enabledChannelCount,
+      hasLoadedSource,
+      isFavoritesView,
+      searchQuery,
+      selectedGroupLabel,
+      totalChannelCount,
+    ],
+  );
+
   const timeMarkers = useMemo(() => {
     const markerCount = Math.round((guideWindowEndMs - guideWindowStartMs) / (GUIDE_SLOT_MINUTES * 60 * 1000));
 
@@ -197,45 +238,83 @@ export function ChannelShelf({
       guideWindowStartMs + index * GUIDE_SLOT_MINUTES * 60 * 1000,
     );
   }, [guideWindowEndMs, guideWindowStartMs]);
+
   const nowLineLeft = clampPercentage(
     ((guideNowMs - guideWindowStartMs) / (guideWindowEndMs - guideWindowStartMs)) * 100,
   );
-  const selectedCurrentProgramme = selectedGuide?.current ?? null;
-  const selectedNextProgramme = selectedGuide?.next ?? null;
-  const selectedStopMs =
-    selectedCurrentProgramme?.stopMs ?? selectedNextProgramme?.startMs ?? null;
-  const selectedProgress =
-    selectedCurrentProgramme && selectedStopMs && selectedStopMs > selectedCurrentProgramme.startMs
+  const playbackChannel = playback.channel;
+  const playbackCurrentProgramme = playbackGuide?.current ?? null;
+  const playbackNextProgramme = playbackGuide?.next ?? null;
+  const playbackStopMs =
+    playbackCurrentProgramme?.stopMs ?? playbackNextProgramme?.startMs ?? null;
+  const playbackProgress =
+    playbackCurrentProgramme && playbackStopMs && playbackStopMs > playbackCurrentProgramme.startMs
       ? clampPercentage(
-          ((guideNowMs - selectedCurrentProgramme.startMs) /
-            (selectedStopMs - selectedCurrentProgramme.startMs)) *
+          ((guideNowMs - playbackCurrentProgramme.startMs) /
+            (playbackStopMs - playbackCurrentProgramme.startMs)) *
             100,
         )
       : 0;
+
+  function showActionFeedback(text: string) {
+    setActionFeedback(text);
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setActionFeedback(null);
+    }, 3500);
+  }
+
+  useEffect(() => () => {
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+  }, []);
+
+  function closeContextMenu(restoreFocus = false) {
+    const target = restoreFocus ? contextMenu?.returnFocusTo : null;
+    setContextMenu(null);
+    if (target) {
+      window.requestAnimationFrame(() => target.focus());
+    }
+  }
 
   useEffect(() => {
     if (!contextMenu) {
       return undefined;
     }
 
-    const handleClose = () => {
+    const frameId = window.requestAnimationFrame(() => {
+      if (contextMenu.openedByKeyboard) {
+        const firstItem = contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])");
+        firstItem?.focus();
+      }
+    });
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (contextMenuRef.current?.contains(event.target as Node)) return;
+      setContextMenu(null);
+    };
+
+    const handleResize = () => {
       setContextMenu(null);
     };
 
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setContextMenu(null);
+        event.preventDefault();
+        event.stopPropagation();
+        closeContextMenu(true);
       }
     };
 
-    window.addEventListener("mousedown", handleClose);
-    window.addEventListener("resize", handleClose);
-    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("keydown", handleEscape, true);
 
     return () => {
-      window.removeEventListener("mousedown", handleClose);
-      window.removeEventListener("resize", handleClose);
-      window.removeEventListener("keydown", handleEscape);
+      window.cancelAnimationFrame(frameId);
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("keydown", handleEscape, true);
     };
   }, [contextMenu]);
 
@@ -281,16 +360,72 @@ export function ChannelShelf({
     }
   }
 
-  function handleOpenContextMenu(channel: Channel, clientX: number, clientY: number) {
-    const maxLeft = Math.max(20, window.innerWidth - 220);
-    const maxTop = Math.max(20, window.innerHeight - 150);
+  function handleOpenContextMenu(
+    channel: Channel,
+    clientX: number,
+    clientY: number,
+    openedByKeyboard: boolean,
+    returnFocusTo: HTMLElement | null,
+  ) {
+    const maxLeft = Math.max(20, window.innerWidth - 236);
+    const maxTop = Math.max(20, window.innerHeight - 160);
 
     setContextMenu({
       channel,
       x: Math.min(clientX, maxLeft),
       y: Math.min(clientY, maxTop),
+      openedByKeyboard,
+      returnFocusTo,
     });
   }
+
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeContextMenu(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      setContextMenu(null);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = [
+      ...(contextMenuRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? []),
+    ];
+    if (items.length === 0) return;
+    event.preventDefault();
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIndex =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+        ? items.length - 1
+        : currentIndex < 0
+        ? 0
+        : (currentIndex + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+    items[nextIndex].focus();
+  }
+
+  function toggleChannelFavorite(channel: Channel) {
+    const wasFavorite = favoriteIdSet.has(channel.id);
+    onToggleFavorite(channel.id);
+    showActionFeedback(
+      wasFavorite
+        ? `Removed “${channel.name}” from Favorites.`
+        : `Added “${channel.name}” to Favorites.`,
+    );
+  }
+
+  const playbackBadgeTone =
+    playback.kind === "playing"
+      ? "playing"
+      : playback.kind === "failed"
+      ? "failed"
+      : playback.kind === "tuning" || playback.kind === "buffering" || playback.kind === "reconnecting"
+      ? "active"
+      : "idle";
 
   return (
     <section className="channel-shelf channel-shelf--sidebar-visible">
@@ -300,37 +435,52 @@ export function ChannelShelf({
         </div>
 
         <div className="guide-hero__details">
-          <span className="channel-shelf__eyebrow">
-            {searchQuery.trim().length > 0 ? "Search" : activeGroupLabel ?? "Live TV"}
-          </span>
-          <h3>{selectedCurrentProgramme?.title ?? selectedChannel?.name ?? "Select a channel"}</h3>
+          <div className="guide-hero__status-row">
+            <span className={`playback-badge playback-badge--${playbackBadgeTone}`}>
+              {playback.isActuallyPlaying ? <span aria-hidden="true">▶</span> : null}
+              <span>{playback.label}</span>
+            </span>
+            {playbackChannel ? (
+              <span className="guide-hero__channel-name" title={playbackChannel.name}>
+                {playbackChannel.name}
+              </span>
+            ) : null}
+          </div>
+
+          <h3>
+            {playbackCurrentProgramme?.title ??
+              playbackChannel?.name ??
+              "Select a channel"}
+          </h3>
+
           <div className="guide-hero__meta">
-            <span>{formatProgrammeWindow(selectedCurrentProgramme, selectedNextProgramme)}</span>
-            {selectedCurrentProgramme ? <span>{Math.round(selectedProgress)}% live</span> : null}
+            <span>{formatProgrammeWindow(playbackCurrentProgramme, playbackNextProgramme)}</span>
+            {playbackCurrentProgramme ? <span>{Math.round(playbackProgress)}% live</span> : null}
+            {playbackChannel ? <span>{playbackChannel.group}</span> : null}
             {playlistName ? <span>{playlistName}</span> : null}
           </div>
 
-          {selectedCurrentProgramme ? (
+          {playbackCurrentProgramme ? (
             <>
               <div className="guide-hero__progress">
-                <span style={{ width: `${selectedProgress}%` }} />
+                <span style={{ width: `${playbackProgress}%` }} />
               </div>
               <p>
-                {selectedCurrentProgramme.description ??
-                  selectedCurrentProgramme.subTitle ??
+                {playbackCurrentProgramme.description ??
+                  playbackCurrentProgramme.subTitle ??
                   "No programme description is available for this guide entry."}
               </p>
-              {selectedNextProgramme ? (
+              {playbackNextProgramme ? (
                 <div className="guide-hero__next">
-                  Next {formatProgrammeWindow(selectedNextProgramme, null)}: {selectedNextProgramme.title}
+                  Next {formatProgrammeWindow(playbackNextProgramme, null)}: {playbackNextProgramme.title}
                 </div>
               ) : null}
             </>
-          ) : selectedChannel ? (
+          ) : playbackChannel ? (
             <p>
-              {selectedGuide
+              {playbackGuide
                 ? "Guide data is available for this channel, but nothing is airing in the current window."
-                : "Right-click this channel to favorite it or assign the correct EPG listing."}
+                : "Use a channel’s Actions menu (⋮) or right-click to favorite it or assign an EPG listing."}
             </p>
           ) : (
             <p>Pick a channel from the guide to see its live programme details.</p>
@@ -339,6 +489,41 @@ export function ChannelShelf({
       </div>
 
       <div className="guide-grid">
+        <div className="guide-grid__context">
+          <div className="guide-grid__context-copy">
+            <span className="guide-grid__context-label">
+              {trimmedSearch.length > 0 ? "Search (all enabled groups)" : "Browsing"}
+            </span>
+            <strong>
+              {trimmedSearch.length > 0
+                ? `“${trimmedSearch}”`
+                : selectedGroupLabel ?? (hasLoadedSource ? "All channels" : "Live TV")}
+            </strong>
+            {hasLoadedSource ? (
+              <span className="guide-grid__context-count">
+                {totalChannelCount} {totalChannelCount === 1 ? "channel" : "channels"}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="guide-grid__context-actions">
+            {actionFeedback ? (
+              <span className="guide-grid__feedback" role="status" aria-live="polite">
+                {actionFeedback}
+              </span>
+            ) : null}
+            {trimmedSearch.length > 0 ? (
+              <button
+                type="button"
+                className="control-button guide-grid__clear-search"
+                onClick={onClearSearch}
+              >
+                Clear search
+              </button>
+            ) : null}
+          </div>
+        </div>
+
         <div className="guide-grid__header">
           <div className="guide-grid__channel-header">
             <span className="guide-grid__date">{formatGuideDate(guideNowMs)}</span>
@@ -354,24 +539,24 @@ export function ChannelShelf({
           </div>
         </div>
 
-        {totalChannelCount === 0 ? (
+        {emptyState ? (
           <div className="empty-state guide-grid__empty">
-            <strong>No channels available</strong>
-            <span>Load a source from Settings to build the live TV guide.</span>
-          </div>
-        ) : channels.length === 0 ? (
-          <div className="empty-state guide-grid__empty">
-            <strong>No channels match this view</strong>
-            <span>
-              {searchQuery.trim().length > 0
-                ? "Try a different search term."
-                : "Choose another group or add favorites from the channel context menu."}
-            </span>
+            <strong>{emptyState.title}</strong>
+            <span>{emptyState.description}</span>
+            {emptyState.canClearSearch ? (
+              <div className="guide-grid__empty-actions">
+                <button type="button" className="control-button" onClick={onClearSearch}>
+                  Clear search
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           <div ref={guideBodyRef} className="guide-grid__body" onScroll={handleListScroll}>
             {channels.map((channel, index) => {
+              const isPlaying = playback.playingChannelId === channel.id;
               const isSelected = selectedChannelId === channel.id;
+              const isMenuOpen = contextMenu?.channel.id === channel.id;
               const isFavorite = favoriteIdSet.has(channel.id);
               const guide = getGuideByChannelId(channel.id);
               const programmes = getProgrammesByChannelId(channel.id);
@@ -382,48 +567,150 @@ export function ChannelShelf({
                 guideWindowEndMs,
               );
 
+              const rowStatusLabel = isPlaying
+                ? "Playing"
+                : isSelected && playback.channel?.id === channel.id && playback.kind === "tuning"
+                ? "Tuning"
+                : isSelected && playback.channel?.id === channel.id && playback.kind === "buffering"
+                ? "Buffering"
+                : isSelected && playback.channel?.id === channel.id && playback.kind === "reconnecting"
+                ? "Reconnecting"
+                : isSelected && playback.channel?.id === channel.id && playback.kind === "failed"
+                ? "Failed"
+                : isSelected
+                ? "Selected"
+                : null;
+
               return (
                 <article
                   key={channel.id}
-                  className={`guide-row ${isSelected ? "guide-row--active" : ""}`}
+                  className={`guide-row ${isSelected ? "guide-row--selected" : ""} ${
+                    isPlaying ? "guide-row--playing" : ""
+                  }`}
                 >
-                  <button
-                    type="button"
-                    className="guide-row__channel"
-                    onClick={() => onSelectChannel(channel)}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      handleOpenContextMenu(channel, event.clientX, event.clientY);
-                    }}
-                  >
-                    <span className="guide-row__number">{index + 1}</span>
-                    {channel.logo ? (
-                      <img
-                        className="guide-row__logo"
-                        src={channel.logo}
-                        alt=""
-                        onError={(event) => {
-                          event.currentTarget.style.display = "none";
-                        }}
-                      />
-                    ) : (
-                      <span className="guide-row__logo guide-row__logo--placeholder">TV</span>
-                    )}
-                    <span className="guide-row__channel-copy">
-                      <strong>{channel.name}</strong>
-                      <span>
-                        {guide ? (guide.matchSource === "manual" ? "Manual EPG" : "Guide matched") : channel.group}
+                  <div className="guide-row__channel-cell">
+                    <button
+                      type="button"
+                      className="guide-row__channel"
+                      aria-current={isPlaying ? "true" : undefined}
+                      title={channel.name}
+                      onClick={() => onSelectChannel(channel)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        handleOpenContextMenu(
+                          channel,
+                          event.clientX,
+                          event.clientY,
+                          false,
+                          event.currentTarget,
+                        );
+                      }}
+                    >
+                      <span className="guide-row__number">{index + 1}</span>
+                      {channel.logo ? (
+                        <img
+                          className="guide-row__logo"
+                          src={channel.logo}
+                          alt=""
+                          onError={(event) => {
+                            event.currentTarget.style.display = "none";
+                          }}
+                        />
+                      ) : (
+                        <span className="guide-row__logo guide-row__logo--placeholder">TV</span>
+                      )}
+                      <span className="guide-row__channel-copy">
+                        <strong className="guide-row__channel-name">{channel.name}</strong>
+                        <span className="guide-row__channel-meta">
+                          {guide
+                            ? guide.matchSource === "manual"
+                              ? "Manual EPG"
+                              : "Guide matched"
+                            : channel.group}
+                        </span>
                       </span>
-                    </span>
-                    {isFavorite ? <span className="guide-row__favorite">★</span> : null}
-                  </button>
+                      <span className="guide-row__full-name" aria-hidden="true">
+                        {channel.name}
+                      </span>
+                      <span className="guide-row__indicators">
+                        {rowStatusLabel ? (
+                          <span
+                            className={`guide-row__status-badge ${
+                              isPlaying
+                                ? "guide-row__status-badge--playing"
+                                : rowStatusLabel === "Failed"
+                                ? "guide-row__status-badge--failed"
+                                : "guide-row__status-badge--selected"
+                            }`}
+                          >
+                            {isPlaying ? "▶ " : ""}
+                            {rowStatusLabel}
+                          </span>
+                        ) : null}
+                        {isFavorite ? (
+                          <span
+                            className="guide-row__favorite"
+                            aria-label="Favorited"
+                            title="Favorite channel"
+                          >
+                            ★
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="guide-row__menu-trigger"
+                      aria-haspopup="menu"
+                      aria-expanded={isMenuOpen}
+                      aria-label={`Actions for ${channel.name}`}
+                      title={`Actions for ${channel.name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (isMenuOpen) {
+                          closeContextMenu(false);
+                          return;
+                        }
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        handleOpenContextMenu(
+                          channel,
+                          rect.right - 204,
+                          rect.bottom + 6,
+                          event.detail === 0,
+                          event.currentTarget,
+                        );
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "ArrowDown") {
+                          event.preventDefault();
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          handleOpenContextMenu(
+                            channel,
+                            rect.right - 204,
+                            rect.bottom + 6,
+                            true,
+                            event.currentTarget,
+                          );
+                        }
+                      }}
+                    >
+                      <span aria-hidden="true">⋮</span>
+                    </button>
+                  </div>
 
                   <div
                     className="guide-row__timeline"
                     onClick={() => onSelectChannel(channel)}
                     onContextMenu={(event) => {
                       event.preventDefault();
-                      handleOpenContextMenu(channel, event.clientX, event.clientY);
+                      handleOpenContextMenu(
+                        channel,
+                        event.clientX,
+                        event.clientY,
+                        false,
+                        null,
+                      );
                     }}
                   >
                     {segments.map((segment) => {
@@ -475,32 +762,39 @@ export function ChannelShelf({
 
       {contextMenu ? (
         <div
+          ref={contextMenuRef}
           className="channel-context-menu"
           role="menu"
+          aria-label={`Actions for ${contextMenu.channel.name}`}
           style={{
             left: `${contextMenu.x}px`,
             top: `${contextMenu.y}px`,
           }}
+          onKeyDown={handleMenuKeyDown}
           onMouseDown={(event) => event.stopPropagation()}
         >
           <button
             type="button"
+            role="menuitem"
             className="channel-context-menu__item"
             onClick={() => {
-              onToggleFavorite(contextMenu.channel.id);
-              setContextMenu(null);
+              const targetChannel = contextMenu.channel;
+              closeContextMenu(true);
+              toggleChannelFavorite(targetChannel);
             }}
           >
             {favoriteIdSet.has(contextMenu.channel.id) ? "Remove Favorite" : "Add Favorite"}
           </button>
           <button
             type="button"
+            role="menuitem"
             className="channel-context-menu__item"
             onClick={() => {
+              const targetChannel = contextMenu.channel;
+              closeContextMenu(false);
               if (canMatchEpg) {
-                onOpenEpgMatcher(contextMenu.channel);
+                onOpenEpgMatcher(targetChannel);
               }
-              setContextMenu(null);
             }}
           >
             {canMatchEpg ? "Assign EPG" : "Add EPG Source First"}
