@@ -43,6 +43,7 @@ import {
 } from "../features/vod/library";
 import { filterVodCatalog, formatVodRating } from "../features/vod/model";
 import { vodPositionKey, type VodPositionStore } from "../features/vod/positions";
+import { createVodResumeCoordinator } from "../features/vod/resumeCoordinator";
 
 interface VodBrowserProps {
   kind: VodKind;
@@ -157,17 +158,19 @@ export function VodBrowser({
 
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const activeCategoryRef = useRef<string | null>(navigation.activeCategoryId);
-  const directResumeGenerationRef = useRef(0);
-  const directResumeOpRef = useRef<string | null>(null);
+  const streamOriginRef = useRef<string | null>(navigation.streamOrigin);
+  const resumeCoordinatorRef = useRef(createVodResumeCoordinator(cancelVodOperation));
   const feedbackTimerRef = useRef<number | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const clearHistoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const clearHistoryCancelRef = useRef<HTMLButtonElement | null>(null);
 
   activeCategoryRef.current = navigation.activeCategoryId;
+  streamOriginRef.current = navigation.streamOrigin;
 
   const deferredQuery = useDeferredValue(navigation.searchQuery);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? sources[0] ?? null;
+  resumeCoordinatorRef.current.syncContext({ isActive, sourceId: source?.id ?? null });
   const hiddenCategorySet = useMemo(() => new Set(hiddenCategoryIds), [hiddenCategoryIds]);
   const visibleCategories = useMemo(
     () => navigation.categories.filter((category) => !hiddenCategorySet.has(category.id)),
@@ -221,13 +224,20 @@ export function VodBrowser({
   }
 
   function cancelPendingDirectResume() {
-    directResumeGenerationRef.current += 1;
-    if (directResumeOpRef.current) {
-      void cancelVodOperation(directResumeOpRef.current).catch(() => undefined);
-      directResumeOpRef.current = null;
-    }
+    resumeCoordinatorRef.current.invalidate();
     setResumingKey(null);
   }
+
+  function openSelectedTitle(item: SelectedVodTitle) {
+    cancelPendingDirectResume();
+    setSelectedItem(item);
+  }
+
+  useEffect(() => {
+    if (!isActive) {
+      setResumingKey(null);
+    }
+  }, [isActive]);
 
   useEffect(() => () => {
     cancelPendingDirectResume();
@@ -305,6 +315,7 @@ export function VodBrowser({
   }, [categoryId, visibleCategories]);
 
   useEffect(() => {
+    cancelPendingDirectResume();
     setSelectedItem(null);
     setDetails(null);
     setDetailsError(null);
@@ -555,7 +566,8 @@ export function VodBrowser({
   }
 
   function playMovie(startAt: number | null) {
-    if (!activeDetails || !source || !navigation.streamOrigin) return;
+    cancelPendingDirectResume();
+    if (!isActive || !activeDetails || !source || !navigation.streamOrigin) return;
     const extension = activeDetails.containerExtension ?? selectedItem?.containerExtension ?? "mp4";
     onPlay(
       createMoviePlaybackItem({
@@ -579,7 +591,8 @@ export function VodBrowser({
     episode: VodDetails["seasons"][number]["episodes"][number],
     startAt: number | null,
   ) {
-    if (!activeDetails || !source || !navigation.streamOrigin) return;
+    cancelPendingDirectResume();
+    if (!isActive || !activeDetails || !source || !navigation.streamOrigin) return;
     onPlay(
       createEpisodePlaybackItem({
         source,
@@ -598,8 +611,12 @@ export function VodBrowser({
   }
 
   async function handleDirectResume(item: ContinueWatchingItem, startAt: number | null) {
-    if (!source) return;
-    if (!navigation.streamOrigin) {
+    // Every newer playback intent invalidates any older in-flight Resume lookup,
+    // including when the new intent takes the fast path without fetching details.
+    cancelPendingDirectResume();
+    if (!isActive || !source) return;
+    const streamOrigin = streamOriginRef.current;
+    if (!streamOrigin) {
       setDirectActionError("Still connecting to the provider. Try again in a moment.");
       return;
     }
@@ -610,7 +627,7 @@ export function VodBrowser({
       onPlay(
         createMoviePlaybackItem({
           source,
-          streamOrigin: navigation.streamOrigin,
+          streamOrigin,
           id: item.playableId,
           title: item.title,
           containerExtension: item.containerExtension,
@@ -629,7 +646,7 @@ export function VodBrowser({
       onPlay(
         createEpisodePlaybackItem({
           source,
-          streamOrigin: navigation.streamOrigin,
+          streamOrigin,
           seriesId: item.catalogId,
           seriesTitle: item.title,
           categoryId: item.categoryId,
@@ -657,15 +674,17 @@ export function VodBrowser({
       return;
     }
 
-    cancelPendingDirectResume();
-    const generation = directResumeGenerationRef.current;
     const operationId = createVodOperationId(`${kind}_resume`);
-    directResumeOpRef.current = operationId;
+    const token = resumeCoordinatorRef.current.begin(source.id, operationId);
+    if (!token) return;
     setResumingKey(item.key);
 
     try {
       const fetched = await fetchVodDetails(source, item.kind, item.catalogId, operationId);
-      if (directResumeGenerationRef.current !== generation) return;
+      const latestOrigin = streamOriginRef.current;
+      if (!resumeCoordinatorRef.current.canDispatch(token, Boolean(latestOrigin)) || !latestOrigin) {
+        return;
+      }
       onEnrichDetails(source.id, fetched, item.categoryId);
 
       if (item.kind === "movie") {
@@ -673,7 +692,7 @@ export function VodBrowser({
         onPlay(
           createMoviePlaybackItem({
             source,
-            streamOrigin: navigation.streamOrigin,
+            streamOrigin: latestOrigin,
             id: fetched.id,
             title: fetched.title,
             containerExtension: extension,
@@ -699,7 +718,7 @@ export function VodBrowser({
       onPlay(
         createEpisodePlaybackItem({
           source,
-          streamOrigin: navigation.streamOrigin,
+          streamOrigin: latestOrigin,
           seriesId: fetched.id,
           seriesTitle: fetched.title,
           categoryId: item.categoryId,
@@ -712,11 +731,10 @@ export function VodBrowser({
         startAt,
       );
     } catch (error) {
-      if (directResumeGenerationRef.current !== generation) return;
+      if (!resumeCoordinatorRef.current.canDispatch(token, true)) return;
       setDirectActionError(getErrorMessage(error, "This title could not be resumed from the provider."));
     } finally {
-      if (directResumeGenerationRef.current === generation) {
-        directResumeOpRef.current = null;
+      if (resumeCoordinatorRef.current.finish(token)) {
         setResumingKey(null);
       }
     }
@@ -1173,7 +1191,7 @@ export function VodBrowser({
                     <button
                       type="button"
                       className="vod-card__trigger"
-                      onClick={() => setSelectedItem(catalogItem)}
+                      onClick={() => openSelectedTitle(catalogItem)}
                     >
                       <div className="vod-card__poster">
                         {item.cover ? (
@@ -1333,7 +1351,7 @@ export function VodBrowser({
                       className="vod-card__trigger"
                       disabled={!canOpenDetails}
                       onClick={() => {
-                        if (catalogItem) setSelectedItem(catalogItem);
+                        if (catalogItem) openSelectedTitle(catalogItem);
                       }}
                     >
                       <div className="vod-card__poster">
@@ -1506,7 +1524,7 @@ export function VodBrowser({
                     <button
                       type="button"
                       className="vod-card__trigger"
-                      onClick={() => setSelectedItem(catalogItem)}
+                      onClick={() => openSelectedTitle(catalogItem)}
                     >
                       <div className="vod-card__poster">
                         {item.cover ? (
@@ -1648,7 +1666,7 @@ export function VodBrowser({
                     <button
                       type="button"
                       className="vod-card__trigger"
-                      onClick={() => setSelectedItem(item)}
+                      onClick={() => openSelectedTitle(item)}
                     >
                       <div className="vod-card__poster">
                         {item.cover ? (
@@ -1733,7 +1751,7 @@ export function VodBrowser({
               onClick={() => {
                 const target = contextMenu.catalogItem;
                 closeContextMenu(false);
-                if (target) setSelectedItem(target);
+                if (target) openSelectedTitle(target);
               }}
             >
               Open details

@@ -189,6 +189,7 @@ import {
   type VodFavoriteStore,
   type VodHistoryStore,
 } from "./features/vod/library";
+import { canStartVodPlaybackForSection } from "./features/vod/resumeCoordinator";
 import {
   clearVodPosition,
   enrichVodPositionsFromCatalog,
@@ -571,6 +572,8 @@ function App() {
   const startupPlaybackRestoreGenerationRef = useRef(0);
   const fullscreenStateRevisionRef = useRef(0);
   const sectionSwitchGenerationRef = useRef(0);
+  const activeSectionRef = useRef(activeSection);
+  const vodPlaybackIntentRef = useRef(0);
   const liveDisplayRef = useRef<LiveDisplay>("guide");
   /** True while a native window call is in flight; reconcile must not fight it. */
   const liveViewTransitionRef = useRef(false);
@@ -693,6 +696,7 @@ function App() {
 
   savedSourcesRef.current = savedSources;
   activeSourceIdRef.current = activeSourceId;
+  activeSectionRef.current = activeSection;
   activeVodPlaybackRef.current = activeVodPlayback;
   epgSourcesRef.current = normalizeEpgSources(epgSources);
   importedReferencesRef.current = {
@@ -1853,6 +1857,7 @@ function App() {
 
   async function handleSelectChannel(channel: Channel) {
     cancelStartupPlaybackRestore();
+    vodPlaybackIntentRef.current += 1;
     setSelectedChannelId(channel.id);
     setTunedChannelId(channel.id);
     persistSelectedChannel(channel.id);
@@ -1900,6 +1905,8 @@ function App() {
   async function handleSelectSection(section: "live" | "movies" | "series") {
     if (section === activeSection) return;
     cancelStartupPlaybackRestore();
+    activeSectionRef.current = section;
+    vodPlaybackIntentRef.current += 1;
     const generation = ++sectionSwitchGenerationRef.current;
 
     // One connection: the Live stream (or the title being watched) is closed
@@ -1990,6 +1997,15 @@ function App() {
   }
 
   async function handlePlayVod(item: VodPlaybackItem, startAt: number | null = null) {
+    if (
+      !canStartVodPlaybackForSection({
+        activeSection: activeSectionRef.current,
+        itemKind: item.kind,
+      })
+    ) {
+      return;
+    }
+    const playbackIntent = ++vodPlaybackIntentRef.current;
     cancelStartupPlaybackRestore();
     vodCompletedForSessionRef.current = false;
     setVodDisplay("windowed");
@@ -2006,8 +2022,15 @@ function App() {
     } catch {
       vodWindowSnapshotRef.current = null;
     }
+    if (vodPlaybackIntentRef.current !== playbackIntent) return;
     const fullscreenRevision = ++fullscreenStateRevisionRef.current;
-    const isCurrentPlayback = () => fullscreenStateRevisionRef.current === fullscreenRevision;
+    const isCurrentPlayback = () =>
+      fullscreenStateRevisionRef.current === fullscreenRevision &&
+      vodPlaybackIntentRef.current === playbackIntent &&
+      canStartVodPlaybackForSection({
+        activeSection: activeSectionRef.current,
+        itemKind: item.kind,
+      });
     setActiveVodPlayback(item);
     setIsFullscreen(false);
 
@@ -2053,6 +2076,7 @@ function App() {
   }
 
   async function handleStopVod() {
+    vodPlaybackIntentRef.current += 1;
     // Capture the position before the player resets; a null or a 0 from this
     // point must not erase a good saved position.
     if (activeVodPlayback) {
