@@ -34,7 +34,14 @@ import type {
   SavedXtreamSource,
   SourceLibraryIndex,
 } from "./domain/sourceProfiles";
-import type { VodKind, VodNavigationState, VodPlaybackItem } from "./domain/vod";
+import {
+  VOD_CONTINUE_WATCHING_VIEW_ID,
+  VOD_FAVORITES_VIEW_ID,
+  VOD_RECENTLY_WATCHED_VIEW_ID,
+  type VodKind,
+  type VodNavigationState,
+  type VodPlaybackItem,
+} from "./domain/vod";
 import {
   deleteEpgCache,
   getEpgCacheDiagnostics,
@@ -173,12 +180,16 @@ import {
   removeSourceVodHistory,
   reviveVodFavorites,
   reviveVodHistory,
+  selectVodContinueWatching,
+  selectVodFavorites,
+  selectVodHistory,
   toggleVodFavorite,
   type VodFavoriteInput,
   type VodFavoriteStore,
   type VodHistoryStore,
 } from "./features/vod/library";
 import {
+  clearVodPosition,
   enrichVodPositionsFromCatalog,
   enrichVodPositionsFromDetails,
   removeSourcePositions,
@@ -510,6 +521,10 @@ function App() {
     movie: createEmptyVodNavigationState(),
     series: createEmptyVodNavigationState(),
   }));
+  const [vodNavigationResetTick, setVodNavigationResetTick] = useState<Record<VodKind, number>>({
+    movie: 0,
+    series: 0,
+  });
   const [activeVodPlayback, setActiveVodPlayback] = useState<VodPlaybackItem | null>(null);
   const [activeGroup, setActiveGroup] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -2808,6 +2823,10 @@ function App() {
     setVodHistory((currentStore) => clearVodHistoryForSection(currentStore, sourceId, kind));
   }, [setVodHistory]);
 
+  const handleClearVodPosition = useCallback((key: string) => {
+    setVodPositions((currentStore) => clearVodPosition(currentStore, key));
+  }, [setVodPositions]);
+
   const handleEnrichVodCatalog = useCallback(
     (sourceId: string, kind: VodKind, items: import("./domain/vod").VodCatalogItem[]) => {
       setVodPositions((current) => enrichVodPositionsFromCatalog(current, sourceId, kind, items));
@@ -2825,12 +2844,6 @@ function App() {
     },
     [setVodFavorites, setVodHistory, setVodPositions],
   );
-  void vodFavorites;
-  void vodHistory;
-  void handleToggleVodFavorite;
-  void handleClearVodHistory;
-  void handleEnrichVodCatalog;
-  void handleEnrichVodDetails;
   const movieHiddenCategoryIds = getHiddenVodCategoryIds(
     hiddenVodCategoriesBySource,
     vodNavigationByKind.movie.sourceId,
@@ -2863,6 +2876,63 @@ function App() {
   const activeVodSourceName = activeVodNavigation?.sourceId
     ? readyXtreamSources.find((source) => source.id === activeVodNavigation.sourceId)?.name ?? null
     : null;
+  const activeVodKind: VodKind | null =
+    activeSection === "movies" ? "movie" : activeSection === "series" ? "series" : null;
+  const activeVodHiddenSet = useMemo(
+    () =>
+      new Set(
+        activeSection === "movies"
+          ? movieHiddenCategoryIds
+          : activeSection === "series"
+          ? seriesHiddenCategoryIds
+          : [],
+      ),
+    [activeSection, movieHiddenCategoryIds, seriesHiddenCategoryIds],
+  );
+  const activeVodFavoritesCount = useMemo(
+    () =>
+      activeVodKind
+        ? selectVodFavorites(
+            vodFavorites,
+            activeVodNavigation?.sourceId ?? null,
+            activeVodKind,
+            activeVodHiddenSet,
+          ).length
+        : 0,
+    [activeVodHiddenSet, activeVodKind, activeVodNavigation?.sourceId, vodFavorites],
+  );
+  const activeVodContinueWatchingCount = useMemo(
+    () =>
+      activeVodKind
+        ? selectVodContinueWatching(
+            vodPositions,
+            activeVodNavigation?.sourceId ?? null,
+            activeVodKind,
+            activeVodHiddenSet,
+          ).length
+        : 0,
+    [activeVodHiddenSet, activeVodKind, activeVodNavigation?.sourceId, vodPositions],
+  );
+  const activeVodRecentlyWatchedCount = useMemo(
+    () =>
+      activeVodKind
+        ? selectVodHistory(
+            vodHistory,
+            activeVodNavigation?.sourceId ?? null,
+            activeVodKind,
+            activeVodHiddenSet,
+          ).length
+        : 0,
+    [activeVodHiddenSet, activeVodKind, activeVodNavigation?.sourceId, vodHistory],
+  );
+  const activeVodSearchScopeLabel = useMemo(() => {
+    const activeCatId = activeVodNavigation?.activeCategoryId ?? null;
+    if (!activeCatId) return null;
+    if (activeCatId === VOD_FAVORITES_VIEW_ID) return "Favorites";
+    if (activeCatId === VOD_CONTINUE_WATCHING_VIEW_ID) return "Continue Watching";
+    if (activeCatId === VOD_RECENTLY_WATCHED_VIEW_ID) return "Recently Watched";
+    return activeVodNavigation?.categories.find((cat) => cat.id === activeCatId)?.name ?? "Selected group";
+  }, [activeVodNavigation?.activeCategoryId, activeVodNavigation?.categories]);
 
   function updateHiddenGroups(nextHiddenGroups: string[]) {
     if (!playlistPreferenceKey) {
@@ -3581,6 +3651,10 @@ function App() {
               message={message}
               vodNavigation={activeVodNavigation}
               vodSourceName={activeVodSourceName}
+              vodFavoritesCount={activeVodFavoritesCount}
+              vodContinueWatchingCount={activeVodContinueWatchingCount}
+              vodRecentlyWatchedCount={activeVodRecentlyWatchedCount}
+              vodSearchScopeLabel={activeVodSearchScopeLabel}
               onSearchChange={setSearchQuery}
               onSelectAllChannels={handleSelectAllChannels}
               onSelectFavorites={handleSelectFavoritesGroup}
@@ -3591,8 +3665,14 @@ function App() {
                 if (activeSection === "series") updateVodNavigation("series", { searchQuery: value });
               }}
               onSelectVodCategory={(categoryId) => {
-                if (activeSection === "movies") updateVodNavigation("movie", { activeCategoryId: categoryId });
-                if (activeSection === "series") updateVodNavigation("series", { activeCategoryId: categoryId });
+                if (activeSection === "movies") {
+                  updateVodNavigation("movie", { activeCategoryId: categoryId });
+                  setVodNavigationResetTick((ticks) => ({ ...ticks, movie: ticks.movie + 1 }));
+                }
+                if (activeSection === "series") {
+                  updateVodNavigation("series", { activeCategoryId: categoryId });
+                  setVodNavigationResetTick((ticks) => ({ ...ticks, series: ticks.series + 1 }));
+                }
               }}
               onOpenUserGuide={() => {
                 setIsSettingsOpen(false);
@@ -3674,8 +3754,16 @@ function App() {
                 navigation={vodNavigationByKind.movie}
                 hiddenCategoryIds={movieHiddenCategoryIds}
                 positions={vodPositions}
+                favorites={vodFavorites}
+                history={vodHistory}
+                navigationResetTick={vodNavigationResetTick.movie}
                 onNavigationChange={(patch) => updateVodNavigation("movie", patch)}
                 onPlay={(item, startAt) => { void handlePlayVod(item, startAt ?? null); }}
+                onToggleFavorite={handleToggleVodFavorite}
+                onClearHistory={handleClearVodHistory}
+                onClearPosition={handleClearVodPosition}
+                onEnrichCatalog={handleEnrichVodCatalog}
+                onEnrichDetails={handleEnrichVodDetails}
               />
             ) : null}
             {visitedVodSections.series ? (
@@ -3687,8 +3775,16 @@ function App() {
                 navigation={vodNavigationByKind.series}
                 hiddenCategoryIds={seriesHiddenCategoryIds}
                 positions={vodPositions}
+                favorites={vodFavorites}
+                history={vodHistory}
+                navigationResetTick={vodNavigationResetTick.series}
                 onNavigationChange={(patch) => updateVodNavigation("series", patch)}
                 onPlay={(item, startAt) => { void handlePlayVod(item, startAt ?? null); }}
+                onToggleFavorite={handleToggleVodFavorite}
+                onClearHistory={handleClearVodHistory}
+                onClearPosition={handleClearVodPosition}
+                onEnrichCatalog={handleEnrichVodCatalog}
+                onEnrichDetails={handleEnrichVodDetails}
               />
             ) : null}
           </div>
