@@ -320,6 +320,51 @@ export function recordVodHistory(
   return pruneHistory({ ...store, [key]: entry }, VOD_HISTORY_LIMIT);
 }
 
+export interface VodHistorySectionCounts {
+  total: number;
+  visible: number;
+  hidden: number;
+}
+
+/**
+ * Counts every history entry that `clearVodHistoryForSection` will delete for
+ * `(sourceId, sectionKind)`, separated into currently visible vs hidden-group
+ * entries so UI counts and confirmation text always match the mutation scope.
+ */
+export function countVodHistoryForSection(
+  store: VodHistoryStore,
+  sourceId: string | null,
+  sectionKind: VodKind,
+  hiddenCategories: ReadonlySet<string>,
+): VodHistorySectionCounts {
+  if (!sourceId) return { total: 0, visible: 0, hidden: 0 };
+  const entryKind = sectionKind === "movie" ? "movie" : "episode";
+  let total = 0;
+  let hidden = 0;
+  for (const entry of Object.values(store)) {
+    if (entry.sourceId !== sourceId || entry.kind !== entryKind) continue;
+    total += 1;
+    if (isHiddenCategory(entry.categoryId, hiddenCategories)) {
+      hidden += 1;
+    }
+  }
+  return { total, visible: total - hidden, hidden };
+}
+
+export function describeClearVodHistoryScope(params: {
+  counts: VodHistorySectionCounts;
+  sectionLabel: string;
+  providerName: string;
+}): string {
+  const { counts, sectionLabel, providerName } = params;
+  const entryWord = counts.total === 1 ? "entry" : "entries";
+  const hiddenClause =
+    counts.hidden > 0
+      ? `, including ${counts.hidden} in hidden groups`
+      : ", including any entries from hidden groups";
+  return `This removes all ${counts.total} ${entryWord} from Recently Watched in ${sectionLabel} for ${providerName}${hiddenClause}. Your Favorites, Continue Watching resume positions, other sections, and other providers will be kept.`;
+}
+
 export function clearVodHistoryForSection(
   store: VodHistoryStore,
   sourceId: string,

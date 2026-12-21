@@ -6,8 +6,10 @@ import {
   clearCompletedVodPlaybackPosition,
   clearVodHistoryForSection,
   commitVodPlaybackPosition,
+  countVodHistoryForSection,
   createEpisodePlaybackItem,
   createMoviePlaybackItem,
+  describeClearVodHistoryScope,
   enrichVodFavoritesFromCatalog,
   enrichVodFavoritesFromDetails,
   enrichVodHistoryFromCatalog,
@@ -308,6 +310,95 @@ test("clear history is scoped to provider and section and preserves favorites an
   assert.equal(selectVodHistory(history, SOURCE_B.id, "movie", new Set()).length, 1);
   assert.equal(selectVodFavorites(favorites, SOURCE_A.id, "movie", new Set()).length, 1);
   assert.equal(selectVodContinueWatching(positions, SOURCE_A.id, "movie", new Set()).length, 1);
+});
+
+test("clear history scope counts include hidden groups, search filters, and all-hidden history", () => {
+  let history: VodHistoryStore = {};
+  history = recordVodHistory(
+    history,
+    createMoviePlaybackItem({
+      source: SOURCE_A,
+      streamOrigin: "https://stream-a.example",
+      id: "10",
+      title: "Visible Movie",
+      categoryId: "10",
+      containerExtension: "mp4",
+    }),
+    100,
+  );
+  history = recordVodHistory(
+    history,
+    createMoviePlaybackItem({
+      source: SOURCE_A,
+      streamOrigin: "https://stream-a.example",
+      id: "20",
+      title: "Hidden Group Movie",
+      categoryId: "20",
+      containerExtension: "mp4",
+    }),
+    200,
+  );
+  history = recordVodHistory(
+    history,
+    createEpisodePlaybackItem({
+      source: SOURCE_A,
+      streamOrigin: "https://stream-a.example",
+      seriesId: "50",
+      seriesTitle: "Series A",
+      categoryId: "20",
+      episode: {
+        id: "501",
+        title: "Ep 1",
+        season: 1,
+        episode: 1,
+        containerExtension: "mp4",
+        plot: null,
+        durationSecs: 1800,
+        cover: null,
+      },
+    }),
+    300,
+  );
+
+  // Mixed visible + hidden: visible filter shows 1, but clear scope counts all 2 movies.
+  const partialHidden = new Set(["20"]);
+  assert.equal(selectVodHistory(history, SOURCE_A.id, "movie", partialHidden).length, 1);
+  assert.equal(selectVodHistory(history, SOURCE_A.id, "movie", partialHidden, "no-match").length, 0);
+  const partialCounts = countVodHistoryForSection(history, SOURCE_A.id, "movie", partialHidden);
+  assert.deepEqual(partialCounts, { total: 2, visible: 1, hidden: 1 });
+  const partialDescription = describeClearVodHistoryScope({
+    counts: partialCounts,
+    sectionLabel: "Movies",
+    providerName: SOURCE_A.name,
+  });
+  assert.match(partialDescription, /all 2 entries/i);
+  assert.match(partialDescription, /including 1 in hidden groups/i);
+
+  // All-hidden history: visible is 0, total is still 2 so Clear history stays reachable.
+  const allHidden = new Set(["10", "20"]);
+  assert.equal(selectVodHistory(history, SOURCE_A.id, "movie", allHidden).length, 0);
+  const allHiddenCounts = countVodHistoryForSection(history, SOURCE_A.id, "movie", allHidden);
+  assert.deepEqual(allHiddenCounts, { total: 2, visible: 0, hidden: 2 });
+  const allHiddenDescription = describeClearVodHistoryScope({
+    counts: allHiddenCounts,
+    sectionLabel: "Movies",
+    providerName: SOURCE_A.name,
+  });
+  assert.match(allHiddenDescription, /all 2 entries/i);
+  assert.match(allHiddenDescription, /including 2 in hidden groups/i);
+
+  // Confirming clears both movies (matching total = 2) and preserves Source A TV show history.
+  const cleared = clearVodHistoryForSection(history, SOURCE_A.id, "movie");
+  assert.deepEqual(countVodHistoryForSection(cleared, SOURCE_A.id, "movie", allHidden), {
+    total: 0,
+    visible: 0,
+    hidden: 0,
+  });
+  assert.deepEqual(countVodHistoryForSection(cleared, SOURCE_A.id, "series", allHidden), {
+    total: 1,
+    visible: 0,
+    hidden: 1,
+  });
 });
 
 test("hidden groups hide saved entries without deleting them and restore when re-enabled", () => {

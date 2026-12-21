@@ -28,8 +28,10 @@ import {
 } from "../features/vod/api";
 import { resolveVodDetailsView } from "../features/vod/detailsState";
 import {
+  countVodHistoryForSection,
   createEpisodePlaybackItem,
   createMoviePlaybackItem,
+  describeClearVodHistoryScope,
   formatEpisodeTag,
   isVodFavorite,
   selectVodContinueWatching,
@@ -210,8 +212,8 @@ export function VodBrowser({
     () => selectVodHistory(history, source?.id ?? null, kind, hiddenCategorySet, deferredQuery),
     [deferredQuery, hiddenCategorySet, history, kind, source?.id],
   );
-  const totalUnfilteredHistoryCount = useMemo(
-    () => selectVodHistory(history, source?.id ?? null, kind, hiddenCategorySet, "").length,
+  const historySectionCounts = useMemo(
+    () => countVodHistoryForSection(history, source?.id ?? null, kind, hiddenCategorySet),
     [hiddenCategorySet, history, kind, source?.id],
   );
 
@@ -1052,7 +1054,7 @@ export function VodBrowser({
         </div>
 
         <div className="vod-browser__header-actions">
-          {categoryId === VOD_RECENTLY_WATCHED_VIEW_ID && totalUnfilteredHistoryCount > 0 ? (
+          {categoryId === VOD_RECENTLY_WATCHED_VIEW_ID && historySectionCounts.total > 0 ? (
             <button
               ref={clearHistoryTriggerRef}
               type="button"
@@ -1442,11 +1444,17 @@ export function VodBrowser({
             <strong>
               {trimmedQuery.length > 0
                 ? `No recently watched ${kind === "movie" ? "movies" : "TV shows"} match “${trimmedQuery}”`
+                : historySectionCounts.hidden > 0
+                ? `All recently watched ${kind === "movie" ? "movies" : "TV shows"} are in hidden groups`
                 : `No recently watched ${kind === "movie" ? "movies" : "TV shows"} yet`}
             </strong>
             <span>
               {trimmedQuery.length > 0
                 ? "Clear the search to view all recently watched titles for this provider."
+                : historySectionCounts.hidden > 0
+                ? `${historySectionCounts.hidden} ${
+                    historySectionCounts.hidden === 1 ? "entry is" : "entries are"
+                  } hidden by your group visibility settings for ${source.name}. Show those groups to browse them, or use Clear history above to remove them.`
                 : `Titles appear here once playback actually starts on ${source.name}.`}
             </span>
             {trimmedQuery.length > 0 ? (
@@ -1856,10 +1864,11 @@ export function VodBrowser({
               Clear {kind === "movie" ? "movie" : "TV show"} history for {source.name}?
             </h2>
             <p id="clear-history-description">
-              This removes {totalUnfilteredHistoryCount}{" "}
-              {totalUnfilteredHistoryCount === 1 ? "entry" : "entries"} from Recently Watched in{" "}
-              {sectionLabel} for {source.name}. Your Favorites, Continue Watching resume positions,
-              and other providers will be kept.
+              {describeClearVodHistoryScope({
+                counts: historySectionCounts,
+                sectionLabel,
+                providerName: source.name,
+              })}
             </p>
             <div className="vod-confirm-dialog__actions">
               <button
