@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.0 - 2026-12-22
+
+- **Favorites for Movies and TV Shows** — Star a movie or series on its poster or details page, or right-click the poster to save it for later. Find your watchlist above the provider groups in each section.
+- **Continue Watching** — Resume an unfinished movie or jump straight back into the latest episode you were watching. Each series keeps your place in other episodes too.
+- **Recently Watched** — Find movies and episodes you've played, newest first. You can clear history for the current provider and section without losing favorites or resume points.
+- **Easier browsing** — Filter long group lists, search within a saved view, and use the Live TV channel menu to manage favorites or assign an EPG listing. Long group names and counts now fit inside their cards, and focused search fields show a single Clear button.
+- **More reliable playback** — Reload keeps your position and whether you were playing or paused. Opening another title shows its own duration, and quitting playback closes Stats.
+- **Library and startup fixes** — Refreshing Live TV no longer resets an unchanged movie or TV library. You can retry a failed provider connection from the library. Startup also avoids a misleading missing-source prompt and a false warning about saved profiles.
+
 ## v0.7.1 - 2026-11-30
 
 - **Live TV group visibility stays put across refreshes**: Hidden Live TV groups are now stored by stable source identity (and by filename for local M3U imports) instead of a hash of channel count and group list. Background playlist refreshes when a provider adds or removes channels no longer re-enable all groups, while genuinely new groups from a provider appear enabled. Existing saved hidden-group lists migrate automatically on launch and clean up orphaned legacy entries.
