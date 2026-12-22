@@ -24,7 +24,12 @@ import {
   type RecoveryResult,
   type RecoverySnapshot,
 } from "./recovery";
-import { buildLoadfileArgs, nextSessionPosition, planMediaReload } from "./reload";
+import {
+  buildLoadfileArgs,
+  nextSessionPosition,
+  planMediaReload,
+  resolveStatusForCacheState,
+} from "./reload";
 
 export const DEFAULT_PLAYER_VOLUME = 72;
 const RECOVERY_TICK_MS = 1_000;
@@ -48,6 +53,7 @@ const OBSERVED_PROPERTIES = [
 export interface MpvPlayerState {
   environment: "tauri" | "browser";
   ready: boolean;
+  mediaId: string | null;
   idleActive: boolean;
   loading: boolean;
   buffering: boolean;
@@ -177,6 +183,7 @@ export function useMpvPlayer(
   const [state, setState] = useState<MpvPlayerState>({
     environment: isNativeHost ? "tauri" : "browser",
     ready: false,
+    mediaId: null,
     idleActive: true,
     loading: false,
     buffering: false,
@@ -380,13 +387,15 @@ export function useMpvPlayer(
                 setState((currentState) => ({
                   ...currentState,
                   buffering: event.data,
-                  status: event.data
-                    ? "Buffering..."
-                    : currentState.error
-                    ? currentState.status
-                    : currentMediaRef.current?.kind === "vod"
-                    ? "Playing"
-                    : "Playing live stream",
+                  status: resolveStatusForCacheState({
+                    buffering: event.data,
+                    kind: currentMediaRef.current?.kind ?? currentState.playbackMode,
+                    loading: currentState.loading,
+                    idleActive: currentState.idleActive,
+                    paused: currentState.paused,
+                    hasError: currentState.error !== null,
+                    currentStatus: currentState.status,
+                  }),
                 }));
               }
               break;
@@ -841,6 +850,7 @@ export function useMpvPlayer(
 
     setState((currentState) => ({
       ...currentState,
+      mediaId: media.id,
       idleActive: false,
       loading: true,
       buffering: false,
@@ -851,7 +861,7 @@ export function useMpvPlayer(
       videoFps: null,
       playbackMode: media.kind,
       paused: desiredPaused,
-      duration: isRetry ? currentState.duration : null,
+      duration: isRetry ? currentState.duration : normalizeDurationHint(media.durationHint),
       longestDuration: isRetry
         ? currentState.longestDuration
         : normalizeDurationHint(media.durationHint),
@@ -908,6 +918,46 @@ export function useMpvPlayer(
     }
   }
 
+  /**
+   * Immediately presents a fresh opening state for a newly selected title before
+   * async window setup and `playMedia` begin so prior title duration, position,
+   * errors, or "Playback stopped" badges never flash in the player UI.
+   */
+  function prepareMedia(
+    media: Pick<MpvPlayableMedia, "id" | "kind" | "name" | "durationHint">,
+    startAt: number | null = null,
+  ) {
+    const hintedDuration = normalizeDurationHint(media.durationHint);
+    const normalizedStartAt =
+      typeof startAt === "number" && Number.isFinite(startAt) && startAt >= 0 ? startAt : null;
+    setState((currentState) => ({
+      ...currentState,
+      mediaId: media.id,
+      idleActive: false,
+      loading: true,
+      buffering: false,
+      error: null,
+      status: `Loading ${media.name}...`,
+      videoWidth: null,
+      videoHeight: null,
+      videoFps: null,
+      playbackMode: media.kind,
+      paused: false,
+      duration: hintedDuration,
+      longestDuration: hintedDuration,
+      position: normalizedStartAt,
+      subtitleTracks: [],
+      recovery: {
+        ...currentState.recovery,
+        phase: "loading",
+        attempt: 0,
+        retryAt: null,
+        message: null,
+        lastError: null,
+      },
+    }));
+  }
+
   async function playMedia(
     media: MpvPlayableMedia,
     externalGuard: () => boolean = () => true,
@@ -951,6 +1001,7 @@ export function useMpvPlayer(
       if (result !== true) return;
       setState((currentState) => ({
         ...currentState,
+        mediaId: null,
         idleActive: true,
         loading: false,
         buffering: false,
@@ -1080,6 +1131,7 @@ export function useMpvPlayer(
 
   return {
     player: state,
+    prepareMedia,
     playChannel,
     playMedia,
     stopPlayback,

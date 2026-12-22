@@ -60,18 +60,30 @@ export function VodPlayerPanel({
   const hideTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const position = player.position ?? 0;
+  const isAwaitingCurrentMedia = player.mediaId !== media.id;
+  const effectivePosition = isAwaitingCurrentMedia ? null : player.position;
+  const position = effectivePosition ?? 0;
   // The longest duration seen, not the raw value: a truncated read would make
   // the bar jump to the end and the slider clamp inside the file.
-  const duration = player.longestDuration ?? player.duration ?? 0;
-  const selectedSubtitle = player.subtitleTracks.find((track) => track.selected)?.id ?? "off";
-  const showStatus = player.loading || player.buffering || player.error !== null || player.idleActive
-    || player.recovery.phase === "waiting" || player.recovery.phase === "failed";
+  const duration = isAwaitingCurrentMedia
+    ? (media.durationSecs ?? 0)
+    : (player.longestDuration ?? player.duration ?? media.durationSecs ?? 0);
+  const effectiveError = isAwaitingCurrentMedia ? null : player.error;
+  const effectiveStatus = isAwaitingCurrentMedia ? `Loading ${media.title}...` : player.status;
+  const effectivePaused = isAwaitingCurrentMedia ? false : player.paused;
+  const effectiveRecovery = isAwaitingCurrentMedia
+    ? { ...player.recovery, phase: "loading" as const, retryAt: null, message: null, lastError: null }
+    : player.recovery;
+  const selectedSubtitle = isAwaitingCurrentMedia
+    ? "off"
+    : (player.subtitleTracks.find((track) => track.selected)?.id ?? "off");
+  const showStatus = isAwaitingCurrentMedia || player.loading || player.buffering || effectiveError !== null
+    || player.idleActive || effectiveRecovery.phase === "waiting" || effectiveRecovery.phase === "failed";
   // Chrome that disappears while the user is reading an error or a paused frame
   // is a way to hide the controls exactly when they are needed.
-  const stickyChrome = player.paused || showStatus || player.recovery.phase === "waiting"
-    || player.recovery.phase === "failed";
-  const resolution = player.videoWidth && player.videoHeight
+  const stickyChrome = effectivePaused || showStatus || effectiveRecovery.phase === "waiting"
+    || effectiveRecovery.phase === "failed";
+  const resolution = !isAwaitingCurrentMedia && player.videoWidth && player.videoHeight
     ? `${player.videoWidth} × ${player.videoHeight}`
     : null;
 
@@ -161,14 +173,14 @@ export function VodPlayerPanel({
             onClick={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}
           >
-            <span className={`status-pill ${player.error ? "status-pill--error" : "status-pill--info"}`}>
-              {player.status}
+            <span className={`status-pill ${effectiveError ? "status-pill--error" : "status-pill--info"}`}>
+              {effectiveStatus}
             </span>
             <div className="player-status-card__copy">
               <h2>{media.title}</h2>
-              {player.recovery.phase === "waiting" && player.recovery.retryAt !== null ? (
+              {effectiveRecovery.phase === "waiting" && effectiveRecovery.retryAt !== null ? (
                 <RecoveryNotice
-                  recovery={player.recovery}
+                  recovery={effectiveRecovery}
                   onRetryNow={
                     onRetryNow
                       ? () => {
@@ -178,9 +190,9 @@ export function VodPlayerPanel({
                       : undefined
                   }
                 />
-              ) : player.recovery.phase === "failed" ? (
+              ) : effectiveRecovery.phase === "failed" ? (
                 <div className="recovery-notice">
-                  <span>{player.recovery.message ?? player.error ?? "The stream stopped and could not be reconnected."}</span>
+                  <span>{effectiveRecovery.message ?? effectiveError ?? "The stream stopped and could not be reconnected."}</span>
                   <button
                     type="button"
                     className="control-button recovery-notice__action"
@@ -193,7 +205,7 @@ export function VodPlayerPanel({
                   </button>
                 </div>
               ) : (
-                <p>{player.error ?? media.plot ?? "Preparing video playback."}</p>
+                <p>{effectiveError ?? media.plot ?? "Preparing video playback."}</p>
               )}
             </div>
           </div>
@@ -215,7 +227,7 @@ export function VodPlayerPanel({
           </div>
 
           <div className="vod-player__timeline">
-            <span>{formatTime(player.position)}</span>
+            <span>{formatTime(effectivePosition)}</span>
             <input
               type="range"
               min={0}
@@ -234,7 +246,7 @@ export function VodPlayerPanel({
               −30s
             </button>
             <button type="button" className="control-button control-button--primary" onClick={onTogglePause}>
-              {player.paused ? "Resume" : "Pause"}
+              {effectivePaused ? "Resume" : "Pause"}
             </button>
             <button type="button" className="control-button" onClick={() => onSeekRelative(30)}>
               +30s

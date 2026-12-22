@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildLoadfileArgs, nextSessionPosition, planMediaReload } from "./reload.ts";
+import {
+  buildLoadfileArgs,
+  nextSessionPosition,
+  planMediaReload,
+  resolveStatusForCacheState,
+} from "./reload.ts";
 
 test("playing VOD title reopens playing at its valid resume position", () => {
   const plan = planMediaReload({
@@ -138,4 +143,74 @@ test("transient time-pos null after stream failure preserves last valid session 
     idleActive: false,
   });
   assert.deepEqual(afterSeekPlan, { startAt: null, paused: false });
+});
+
+test("paused-for-cache=false never claims Playing while still loading, idle, or paused", () => {
+  // Paused Reload followed by start-file -> file-loaded -> pause=true -> paused-for-cache=false
+  assert.equal(
+    resolveStatusForCacheState({
+      buffering: false,
+      kind: "vod",
+      loading: true,
+      idleActive: false,
+      paused: true,
+      hasError: false,
+      currentStatus: "Starting playback...",
+    }),
+    "Starting playback...",
+  );
+
+  // Loading unpaused title: ending cache wait alone still cannot prove first frame
+  assert.equal(
+    resolveStatusForCacheState({
+      buffering: false,
+      kind: "vod",
+      loading: true,
+      idleActive: false,
+      paused: false,
+      hasError: false,
+      currentStatus: "Opening stream...",
+    }),
+    "Opening stream...",
+  );
+
+  // Already loaded paused VOD title remains Paused after cache wait clears
+  assert.equal(
+    resolveStatusForCacheState({
+      buffering: false,
+      kind: "vod",
+      loading: false,
+      idleActive: false,
+      paused: true,
+      hasError: false,
+      currentStatus: "Buffering...",
+    }),
+    "Paused",
+  );
+
+  // Already loaded playing VOD / Live titles resume Playing / Playing live stream
+  assert.equal(
+    resolveStatusForCacheState({
+      buffering: false,
+      kind: "vod",
+      loading: false,
+      idleActive: false,
+      paused: false,
+      hasError: false,
+      currentStatus: "Buffering...",
+    }),
+    "Playing",
+  );
+  assert.equal(
+    resolveStatusForCacheState({
+      buffering: false,
+      kind: "live",
+      loading: false,
+      idleActive: false,
+      paused: false,
+      hasError: false,
+      currentStatus: "Buffering...",
+    }),
+    "Playing live stream",
+  );
 });

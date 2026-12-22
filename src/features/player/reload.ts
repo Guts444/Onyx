@@ -33,6 +33,32 @@ export function nextSessionPosition(
 }
 
 /**
+ * Computes the player status label when mpv's `paused-for-cache` flag toggles.
+ * Ending cache wait alone never proves playback has started or unpaused.
+ */
+export function resolveStatusForCacheState(params: {
+  buffering: boolean;
+  kind: PlaybackKind | null;
+  loading: boolean;
+  idleActive: boolean;
+  paused: boolean;
+  hasError: boolean;
+  currentStatus: string;
+}): string {
+  const { buffering, kind, loading, idleActive, paused, hasError, currentStatus } = params;
+  if (buffering) {
+    return hasError || idleActive ? currentStatus : "Buffering...";
+  }
+  if (hasError || loading || idleActive) {
+    return currentStatus;
+  }
+  if (kind === "vod") {
+    return paused ? "Paused" : "Playing";
+  }
+  return "Playing live stream";
+}
+
+/**
  * Decides how Reload should reopen the current Live or VOD stream:
  * - Live always reloads unpaused from the live edge.
  * - Completed VOD titles restart from the beginning and play.

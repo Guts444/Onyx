@@ -713,6 +713,7 @@ function App() {
   const isRestoringStartupSource = startupRestoreToken !== null;
   const {
     player,
+    prepareMedia,
     playChannel,
     playMedia,
     retryNow,
@@ -1904,11 +1905,13 @@ function App() {
     }));
 
     await stopPlayback();
+    setDiagnosticsOpen(false);
   }
 
   async function handleSelectSection(section: "live" | "movies" | "series") {
     if (section === activeSection) return;
     cancelStartupPlaybackRestore();
+    setDiagnosticsOpen(false);
     activeSectionRef.current = section;
     vodPlaybackIntentRef.current += 1;
     const generation = ++sectionSwitchGenerationRef.current;
@@ -2039,6 +2042,15 @@ function App() {
         activeSection: activeSectionRef.current,
         itemKind: item.kind,
       });
+    prepareMedia(
+      {
+        id: item.id,
+        kind: "vod",
+        name: item.title,
+        durationHint: item.durationSecs,
+      },
+      startAt,
+    );
     setActiveVodPlayback(item);
     setIsFullscreen(false);
 
@@ -2085,6 +2097,7 @@ function App() {
 
   async function handleStopVod() {
     vodPlaybackIntentRef.current += 1;
+    setDiagnosticsOpen(false);
     // Capture the position before the player resets; a null or a 0 from this
     // point must not erase a good saved position.
     if (activeVodPlayback) {
@@ -2363,6 +2376,7 @@ function App() {
     const sourceLabel = source.name.trim().length > 0 ? source.name.trim() : "Saved source";
 
     if (shouldClearLoadedPlaylist || shouldStopActiveVod) {
+      setDiagnosticsOpen(false);
       await stopPlayback();
       if (shouldStopActiveVod) {
         setActiveVodPlayback(null);
