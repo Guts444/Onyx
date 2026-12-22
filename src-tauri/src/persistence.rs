@@ -366,7 +366,7 @@ fn parse_state(key: &str, bytes: &[u8]) -> Result<ParsedState, String> {
         let stripped_vod_covers =
             is_vod_library_key(key) && sanitize_vod_library_covers(&mut envelope.value);
         let unsafe_legacy_playlist = stripped_vod_covers
-            || value_contains_credentials(&envelope.value)
+            || value_contains_credentials_for_key(key, &envelope.value)
             || value_contains_unsafe_epg_state(key, &envelope.value);
         return Ok(ParsedState {
             value: envelope.value,
@@ -2227,5 +2227,77 @@ mod tests {
         let value = loaded.value.unwrap();
         assert_eq!(value["srcA|movie|1"]["title"], json!("Kept Favorite"));
         assert_eq!(value["srcA|movie|1"]["cover"], Value::Null);
+    }
+
+    #[test]
+    fn clean_saved_xtream_source_round_trips_without_degraded_safety_warning() {
+        let directory = TestDirectory::new("clean-saved-xtream-roundtrip");
+        let store = Store::new(directory.0.clone());
+        let key = "iptv-player:saved-sources";
+        let clean_sources = json!({
+            "source_xtream_1": {
+                "id": "source_xtream_1",
+                "kind": "xtream",
+                "name": "Local Harness",
+                "enabled": true,
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "lastLoadedAt": "2026-01-01T00:05:00.000Z",
+                "domain": "http://127.0.0.1:4318",
+                "username": "harness",
+                "password": ""
+            }
+        });
+
+        store.write(key, &clean_sources).expect("clean write");
+        let loaded = store.read(key).expect("clean read");
+        assert!(loaded.exists);
+        assert!(!loaded.recovered);
+        assert!(!loaded.corrupt);
+        assert!(!loaded.quarantined);
+        assert!(!loaded.unsafe_legacy_playlist);
+        assert!(!loaded.requires_safe_rewrite);
+        assert_eq!(loaded.value, Some(clean_sources.clone()));
+
+        // Actual secrets inside saved-sources must still be rejected on write
+        // and flagged as unsafe on read if present on disk.
+        let unsafe_sources = json!({
+            "source_xtream_1": {
+                "id": "source_xtream_1",
+                "kind": "xtream",
+                "name": "Local Harness",
+                "enabled": true,
+                "domain": "http://127.0.0.1:4318",
+                "username": "harness",
+                "password": "plain-secret-value"
+            }
+        });
+        assert!(store.write(key, &unsafe_sources).is_err());
+
+        let unsafe_envelope = json!({
+            "format": ENVELOPE_MAGIC,
+            "schemaVersion": CURRENT_SCHEMA_VERSION,
+            "value": unsafe_sources
+        });
+        fs::write(
+            store.path(key),
+            serde_json::to_vec(&unsafe_envelope).unwrap(),
+        )
+        .unwrap();
+        let flagged = store.read(key).expect("flagged read");
+        assert!(flagged.exists);
+        assert!(flagged.unsafe_legacy_playlist);
+        assert!(flagged.requires_safe_rewrite);
+
+        // Corrupt primary must still recover from a clean backup.
+        store.write(key, &clean_sources).expect("rewrite clean");
+        store.write(key, &clean_sources).expect("seed backup");
+        fs::write(store.path(key), b"{corrupt json").unwrap();
+        let recovered = store.read(key).expect("corrupt recovery");
+        assert!(recovered.exists);
+        assert!(recovered.recovered);
+        assert!(recovered.corrupt);
+        assert!(!recovered.unsafe_legacy_playlist);
+        assert_eq!(recovered.value, Some(clean_sources));
     }
 }

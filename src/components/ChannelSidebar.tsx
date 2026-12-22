@@ -11,6 +11,7 @@ import { resolveVodSidebarEmptyGroupsState } from "../features/vod/providerState
 interface ChannelSidebarProps {
   activeSection: "live" | "movies" | "series";
   playlistName: string | null;
+  isLoadingSource?: boolean;
   enabledGroups: string[];
   isAllChannelsActive: boolean;
   isFavoritesActive: boolean;
@@ -96,6 +97,7 @@ function SidebarIcon({ type }: SidebarIconProps) {
 export function ChannelSidebar({
   activeSection,
   playlistName,
+  isLoadingSource = false,
   enabledGroups,
   isAllChannelsActive,
   isFavoritesActive,
@@ -290,8 +292,12 @@ export function ChannelSidebar({
 
             {!hasPlaylist ? (
               <div className="empty-state">
-                <strong>Nothing loaded yet</strong>
-                <span>Your saved sources stay local. Add one from Settings to build the guide.</span>
+                <strong>{isLoadingSource ? "Loading saved source…" : "Nothing loaded yet"}</strong>
+                <span>
+                  {isLoadingSource
+                    ? "Restoring channels from your saved provider."
+                    : "Your saved sources stay local. Add one from Settings to build the guide."}
+                </span>
               </div>
             ) : (
               <div className="sidebar__group-list">

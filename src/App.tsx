@@ -543,6 +543,7 @@ function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isUserGuideOpen, setIsUserGuideOpen] = useState(false);
   const [startupRestoreToken, setStartupRestoreToken] = useState<SourceOperationToken | null>(null);
+  const [hydratedPlaylistResolved, setHydratedPlaylistResolved] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [message, setMessage] = useState<string | null>(null);
   const [epgDirectoriesBySourceId, setEpgDirectoriesBySourceId] = useState<
@@ -1034,6 +1035,7 @@ function App() {
 
     if (!playlistSnapshot) {
       if (playlistSelection !== null) setPlaylistSelection(null);
+      setHydratedPlaylistResolved(true);
       return;
     }
 
@@ -1059,6 +1061,7 @@ function App() {
     startTransition(() => {
       setPlaylist(sanitizedCache.playlist);
       setSelectedChannelId(resolvedSelection.selectedChannelId);
+      setHydratedPlaylistResolved(true);
     });
   }, [
     playlistSelection,
@@ -3683,9 +3686,9 @@ function App() {
     />
   ) : null;
 
-  if (!hasHydratedPlaybackState) {
+  if (!hasHydratedPlaybackState || !hydratedPlaylistResolved) {
     return (
-      <main className={`app-shell ${isFullscreen ? "app-shell--fullscreen" : ""}`}>
+      <main className={`app-shell app-shell--hydrating ${isFullscreen ? "app-shell--fullscreen" : ""}`}>
         <div className="panel empty-state">
           <strong>Loading library</strong>
           <span>Opening saved app data...</span>
@@ -3693,6 +3696,11 @@ function App() {
       </main>
     );
   }
+
+  const isRestoringInitialSource =
+    playlist === null &&
+    (sourceBusy !== null ||
+      (startupSourceToRestore !== null && startupSourceRefreshResultRef.current === "pending"));
 
   return (
     <main
@@ -3721,6 +3729,7 @@ function App() {
             <ChannelSidebar
               activeSection={activeSection}
               playlistName={playlistDisplayName}
+              isLoadingSource={isRestoringInitialSource}
               enabledGroups={enabledGroups}
               isAllChannelsActive={isAllChannelsGroupActive}
               isFavoritesActive={isFavoritesGroupActive}
@@ -3801,6 +3810,7 @@ function App() {
                 />
               }
               hasLoadedSource={playlist !== null}
+              isLoadingSource={isRestoringInitialSource}
               enabledChannelCount={enabledChannels.length}
               isFavoritesView={isFavoritesGroupActive}
               selectedGroupLabel={selectedGroupLabel}

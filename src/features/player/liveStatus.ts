@@ -3,6 +3,12 @@ import type { MpvPlayerState } from "./mpv";
 
 export type LiveEmptyState =
   | {
+      kind: "loading-source";
+      title: string;
+      description: string;
+      canClearSearch: false;
+    }
+  | {
       kind: "no-source";
       title: string;
       description: string;
@@ -36,6 +42,7 @@ export type LiveEmptyState =
 
 export function resolveLiveEmptyState(params: {
   hasLoadedSource: boolean;
+  isLoadingSource?: boolean;
   enabledChannelCount: number;
   matchingChannelCount: number;
   isFavoritesView: boolean;
@@ -44,6 +51,7 @@ export function resolveLiveEmptyState(params: {
 }): LiveEmptyState | null {
   const {
     hasLoadedSource,
+    isLoadingSource = false,
     enabledChannelCount,
     matchingChannelCount,
     isFavoritesView,
@@ -54,6 +62,14 @@ export function resolveLiveEmptyState(params: {
   if (matchingChannelCount > 0) return null;
 
   if (!hasLoadedSource) {
+    if (isLoadingSource) {
+      return {
+        kind: "loading-source",
+        title: "Loading saved source…",
+        description: "Restoring your live TV guide from your saved provider.",
+        canClearSearch: false,
+      };
+    }
     return {
       kind: "no-source",
       title: "No source loaded",

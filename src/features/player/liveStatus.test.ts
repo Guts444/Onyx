@@ -29,7 +29,19 @@ const IDLE_RECOVERY = {
   retryAt: null,
 };
 
-test("Live TV empty states distinguish no source, no visible channels, search miss, and empty Favorites", () => {
+test("Live TV empty states distinguish loading source, no source, no visible channels, search miss, and empty Favorites", () => {
+  const loadingSource = resolveLiveEmptyState({
+    hasLoadedSource: false,
+    isLoadingSource: true,
+    enabledChannelCount: 0,
+    matchingChannelCount: 0,
+    isFavoritesView: false,
+    searchQuery: "",
+    selectedGroupLabel: null,
+  });
+  assert.equal(loadingSource?.kind, "loading-source");
+  assert.equal(loadingSource?.canClearSearch, false);
+
   const noSource = resolveLiveEmptyState({
     hasLoadedSource: false,
     enabledChannelCount: 0,

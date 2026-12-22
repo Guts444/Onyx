@@ -74,6 +74,17 @@ img {
   background: transparent;
 }
 
+.app-shell--hydrating {
+  display: grid;
+  place-items: center;
+  background: var(--app-bg);
+}
+
+.app-shell--hydrating > .empty-state {
+  width: min(440px, 100%);
+  background: var(--panel-bg);
+}
+
 .app-shell--fullscreen {
   display: flex;
   padding: 0;

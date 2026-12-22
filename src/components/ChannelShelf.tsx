@@ -22,6 +22,7 @@ import {
 interface ChannelShelfProps {
   preview: ReactNode;
   hasLoadedSource: boolean;
+  isLoadingSource?: boolean;
   enabledChannelCount: number;
   isFavoritesView: boolean;
   selectedGroupLabel: string | null;
@@ -178,6 +179,7 @@ function buildGuideSegments(
 export function ChannelShelf({
   preview,
   hasLoadedSource,
+  isLoadingSource = false,
   enabledChannelCount,
   isFavoritesView,
   selectedGroupLabel,
@@ -215,6 +217,7 @@ export function ChannelShelf({
     () =>
       resolveLiveEmptyState({
         hasLoadedSource,
+        isLoadingSource,
         enabledChannelCount,
         matchingChannelCount: totalChannelCount,
         isFavoritesView,
@@ -225,6 +228,7 @@ export function ChannelShelf({
       enabledChannelCount,
       hasLoadedSource,
       isFavoritesView,
+      isLoadingSource,
       searchQuery,
       selectedGroupLabel,
       totalChannelCount,
