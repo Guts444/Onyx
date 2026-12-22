@@ -5,8 +5,10 @@ import type {
   SourceLibraryIndexEntry,
 } from "../../domain/sourceProfiles.ts";
 import {
+  markSourceLoaded,
   mergeSourceLibraryIndexEntry,
   scrubSourceProfileSecrets,
+  updateSourceProfile,
 } from "./profiles.ts";
 
 const savedSources: Record<string, SavedPlaylistSource> = {
@@ -65,4 +67,15 @@ test("mergeSourceLibraryIndexEntry unions known channel ids and playlist keys", 
       playlistPreferenceKeys: ["library_a", "library_b"],
     },
   );
+});
+
+test("markSourceLoaded advances lastLoadedAt without changing updatedAt, while updateSourceProfile advances updatedAt", () => {
+  const initial = savedSources.source_xtream_1;
+  const loaded = markSourceLoaded(initial);
+  assert.strictEqual(loaded.updatedAt, initial.updatedAt);
+  assert.notStrictEqual(loaded.lastLoadedAt, null);
+
+  const edited = updateSourceProfile(loaded, { domain: "new.example.com" });
+  assert.notStrictEqual(edited.updatedAt, loaded.updatedAt);
+  assert.strictEqual(edited.lastLoadedAt, loaded.lastLoadedAt);
 });

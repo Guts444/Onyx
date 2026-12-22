@@ -2913,6 +2913,7 @@ function App() {
     const hidden = new Set(movieHiddenCategoryIds);
     return {
       ...vodNavigationByKind.movie,
+      totalCategoryCount: vodNavigationByKind.movie.categories.length,
       categories: vodNavigationByKind.movie.categories.filter((category) => !hidden.has(category.id)),
     };
   }, [movieHiddenCategoryIds, vodNavigationByKind.movie]);
@@ -2920,6 +2921,7 @@ function App() {
     const hidden = new Set(seriesHiddenCategoryIds);
     return {
       ...vodNavigationByKind.series,
+      totalCategoryCount: vodNavigationByKind.series.categories.length,
       categories: vodNavigationByKind.series.categories.filter((category) => !hidden.has(category.id)),
     };
   }, [seriesHiddenCategoryIds, vodNavigationByKind.series]);

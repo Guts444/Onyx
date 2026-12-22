@@ -277,7 +277,7 @@ export function VodBrowser({
     const preservePinned = isVodPinnedViewId(activeCategoryRef.current);
 
     if (isRetrySameProvider) {
-      onNavigationChange({ loadingCategories: true });
+      onNavigationChange({ loadingCategories: true, providerError: null });
     } else {
       onNavigationChange({
         sourceId: source.id,
@@ -286,6 +286,7 @@ export function VodBrowser({
         activeCategoryId: preservePinned ? activeCategoryRef.current : null,
         searchQuery: "",
         loadingCategories: true,
+        providerError: null,
         activeCatalogCount: 0,
       });
       setCatalogError(null);
@@ -315,11 +316,14 @@ export function VodBrowser({
           streamOrigin: response.streamOrigin,
           categories: nextCategories,
           activeCategoryId: nextActive,
+          providerError: null,
         });
       })
       .catch((error) => {
         if (!cancelled) {
-          setProviderError(getErrorMessage(error, "The provider connection could not be established."));
+          const safeError = getErrorMessage(error, "The provider connection could not be established.");
+          setProviderError(safeError);
+          onNavigationChange({ providerError: safeError });
         }
       })
       .finally(() => {

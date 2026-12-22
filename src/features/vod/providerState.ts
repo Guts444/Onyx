@@ -44,3 +44,38 @@ export function resolveVodProviderPlaybackState(params: {
     disabledReason: `Connecting to ${providerName}… Playback unlocks once the provider responds.`,
   };
 }
+
+export interface VodSidebarEmptyGroupsState {
+  kind: "provider-error" | "all-hidden" | "empty-catalog";
+  title: string;
+  description: string;
+}
+
+/**
+ * Prevents a provider connection failure (0 categories loaded) from displaying
+ * the misleading "Enable groups under Settings -> Library" guidance.
+ */
+export function resolveVodSidebarEmptyGroupsState(params: {
+  providerError: string | null | undefined;
+  totalCategoryCount: number;
+}): VodSidebarEmptyGroupsState {
+  if (params.providerError) {
+    return {
+      kind: "provider-error",
+      title: "Groups unavailable",
+      description: "Could not load groups from this provider. Pinned views above stay available, or use Retry connection.",
+    };
+  }
+  if (params.totalCategoryCount > 0) {
+    return {
+      kind: "all-hidden",
+      title: "No visible groups",
+      description: "Enable groups under Settings → Library.",
+    };
+  }
+  return {
+    kind: "empty-catalog",
+    title: "No groups available",
+    description: "This provider did not return any groups for this section.",
+  };
+}

@@ -72,9 +72,10 @@ export function isSourceProfileReady(source: SavedPlaylistSource) {
 export function markSourceLoaded(source: SavedPlaylistSource) {
   const timestamp = new Date().toISOString();
 
+  // Bookkeeping only: leave `updatedAt` untouched so a background Live refresh
+  // does not look like a provider configuration change to VOD browsers.
   return {
     ...source,
-    updatedAt: timestamp,
     lastLoadedAt: timestamp,
   };
 }

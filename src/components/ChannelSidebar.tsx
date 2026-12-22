@@ -6,6 +6,7 @@ import {
   type VodNavigationState,
 } from "../domain/vod";
 import { filterNamedGroups } from "../features/player/liveStatus";
+import { resolveVodSidebarEmptyGroupsState } from "../features/vod/providerState";
 
 interface ChannelSidebarProps {
   activeSection: "live" | "movies" | "series";
@@ -373,7 +374,9 @@ export function ChannelSidebar({
               <span className="sidebar__eyebrow">On Demand</span>
               <h2>{vodSourceName ?? (activeSection === "movies" ? "Movies" : "TV Shows")}</h2>
               <p>
-                {vodNavigation?.categories.length ?? 0} groups available. Catalogs load one group at a time.
+                {vodNavigation?.providerError && (vodNavigation.categories.length === 0)
+                  ? "Could not load provider groups."
+                  : `${vodNavigation?.categories.length ?? 0} groups available. Catalogs load one group at a time.`}
               </p>
             </header>
 
@@ -546,12 +549,19 @@ export function ChannelSidebar({
                       );
                     })
                   )
-                ) : (
-                  <div className="empty-state">
-                    <strong>No visible groups</strong>
-                    <span>Enable groups under Settings → Library.</span>
-                  </div>
-                )}
+                ) : (() => {
+                  const emptyGroups = resolveVodSidebarEmptyGroupsState({
+                    providerError: vodNavigation?.providerError,
+                    totalCategoryCount:
+                      vodNavigation?.totalCategoryCount ?? vodNavigation?.categories.length ?? 0,
+                  });
+                  return (
+                    <div className="empty-state">
+                      <strong>{emptyGroups.title}</strong>
+                      <span>{emptyGroups.description}</span>
+                    </div>
+                  );
+                })()}
               </div>
             ) : (
               <div className="empty-state">

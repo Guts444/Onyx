@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveVodProviderPlaybackState } from "./providerState.ts";
+import {
+  resolveVodProviderPlaybackState,
+  resolveVodSidebarEmptyGroupsState,
+} from "./providerState.ts";
 
 test("disables playback with connecting explanation before streamOrigin arrives", () => {
   const state = resolveVodProviderPlaybackState({
@@ -49,4 +52,28 @@ test("enables playback and clears errors once provider retry resolves streamOrig
   assert.equal(recovered.canRetryConnection, false);
   assert.equal(recovered.bannerMessage, null);
   assert.equal(recovered.disabledReason, null);
+});
+
+test("sidebar empty-group state suppresses Settings hint during provider errors and distinguishes hidden groups", () => {
+  const errorState = resolveVodSidebarEmptyGroupsState({
+    providerError: "Provider returned HTTP 404.",
+    totalCategoryCount: 0,
+  });
+  assert.equal(errorState.kind, "provider-error");
+  assert.doesNotMatch(errorState.description, /Settings/i);
+  assert.match(errorState.description, /Retry connection/i);
+
+  const hiddenState = resolveVodSidebarEmptyGroupsState({
+    providerError: null,
+    totalCategoryCount: 5,
+  });
+  assert.equal(hiddenState.kind, "all-hidden");
+  assert.match(hiddenState.description, /Settings/i);
+
+  const emptyState = resolveVodSidebarEmptyGroupsState({
+    providerError: null,
+    totalCategoryCount: 0,
+  });
+  assert.equal(emptyState.kind, "empty-catalog");
+  assert.doesNotMatch(emptyState.description, /Settings/i);
 });

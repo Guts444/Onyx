@@ -21,9 +21,11 @@ export interface VodNavigationState {
   sourceId: string | null;
   streamOrigin: string | null;
   categories: VodCategory[];
+  totalCategoryCount?: number;
   activeCategoryId: string | null;
   searchQuery: string;
   loadingCategories: boolean;
+  providerError?: string | null;
   activeCatalogCount: number;
 }
 
