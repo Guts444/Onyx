@@ -41,6 +41,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Mark workspace as a safe git directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Verify release metadata consistency
         run: |
           python3 scripts/test-verify-release-version.py
