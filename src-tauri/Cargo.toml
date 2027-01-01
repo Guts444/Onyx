@@ -1,7 +1,7 @@
 [package]
 name = "onyx"
-version = "0.8.0"
-description = "Onyx is a local-first Windows IPTV player built with Tauri, React, and libmpv"
+version = "0.9.0"
+description = "Onyx is a local-first desktop IPTV player built with Tauri, React, and libmpv"
 authors = ["Guts444"]
 edition = "2021"
 
@@ -19,7 +19,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-libmpv = "0.3.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 flate2 = "1"
 quick-xml = "0.41"
@@ -32,4 +31,12 @@ serde_json = "1"
 fs2 = "0.4.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+tauri-plugin-libmpv = "0.3.2"
 keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service = { version = "4.2", features = ["crypto-rust"] }
+gtk = "0.18"
+gdk = "0.18"
+glib = "0.18"
+libc = "0.2"

@@ -31,6 +31,7 @@ test("normalizeStreamReference rejects local targets by default", () => {
     "C:/media/video.mp4",
     "d:\\Movies\\movie.mkv",
     "\\\\SERVER\\Share\\video.mp4",
+    "/home/user/video.mp4",
     "file:///home/user/video.mp4",
   ];
 
@@ -62,6 +63,7 @@ test("normalizeStreamReference allows local targets for trusted local imports", 
     "C:/media/video.mp4",
     "d:\\Movies\\movie.mkv",
     "\\\\SERVER\\Share\\video.mp4",
+    "/home/user/video.mp4",
     "file:///home/user/video.mp4",
   ];
 

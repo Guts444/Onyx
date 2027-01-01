@@ -2,8 +2,8 @@
 
 Onyx has two supported distribution paths:
 
-- **Microsoft Store** — recommended for normal users and automatic updates.
-- **GitHub Releases** — standalone MSI and NSIS installers.
+- **Microsoft Store** — recommended for Windows users and automatic updates.
+- **GitHub Releases** — standalone Windows installers (MSI and NSIS) plus prebuilt Linux packages (Arch Linux / Omarchy `.pkg.tar.zst` and portable `.tar.gz`).
 
 The public Store listing is <https://apps.microsoft.com/detail/9NB7K3TRRKXT>.
 
@@ -61,34 +61,33 @@ This produces exactly one MSI, one NSIS installer, one Partner Center MSIX, and 
 
 ## 3. Commit and verify CI
 
-Commit the version, changelog, and application changes, then push `main`. Wait for **Windows CI** to pass before tagging.
+Commit the version, changelog, and application changes, then push `main`. Wait for both **Windows CI** and **Linux CI** to pass before tagging.
 
 ```powershell
 git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json CHANGELOG.md
 # Add the actual source/test files for the release as appropriate.
-git commit -m "release: prepare Onyx v0.6.0"
+git commit -m "release: prepare Onyx v0.9.0"
 git push origin main
 ```
 
-## 4. Tag and publish GitHub installers
+## 4. Tag and publish GitHub releases
 
 Create an annotated, immutable tag only after branch CI passes:
 
 ```powershell
-git tag -a v0.6.0 -m "Onyx v0.6.0"
-git push origin v0.6.0
+git tag -a v0.9.0 -m "Onyx v0.9.0"
+git push origin v0.9.0
 ```
 
-The **Windows release artifacts** workflow then:
+The **Release artifacts** workflow then:
 
-1. verifies the tag against every authoritative version source;
-2. repeats frontend, Rust, audit, native-provenance, and secret gates;
-3. builds MSI, NSIS, and Store MSIX packages;
-4. smoke-tests both standalone installers;
-5. uploads all three formats as a private Actions artifact;
-6. publishes the MSI, NSIS installer, checksums, and curated changelog section as the public GitHub Release.
+1. verifies the tag against every authoritative version source on both Windows and Linux;
+2. repeats frontend, Rust, audit, native-provenance, and secret gates on both platforms;
+3. builds Windows MSI, NSIS, and Store MSIX packages (plus smoke-tests both standalone installers) and builds Linux portable `.tar.gz` and Arch `.pkg.tar.zst` packages;
+4. uploads the full Windows bundle (including the private Store MSIX) as the `onyx-windows-X.Y.Z` Actions artifact;
+5. publishes the Windows MSI and NSIS installers, the Linux `.pkg.tar.zst` and `.tar.gz` packages, a unified `SHA256SUMS` manifest, and the curated changelog section as the public GitHub Release.
 
-It refuses to overwrite an existing public release. Never force-move a published tag.
+It refuses to overwrite an existing public release and never uploads the private Store MSIX to GitHub Releases. Never force-move a published tag.
 
 ## 5. Submit the Microsoft Store update
 

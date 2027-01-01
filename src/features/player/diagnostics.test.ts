@@ -95,5 +95,9 @@ test("the renderer is shortened to something a user can paste", () => {
     "WebView2 130.0.2849.68",
   );
   assert.equal(shortenRenderer("Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36"), "Chromium 130.0.0.0");
+  assert.equal(
+    shortenRenderer("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)"),
+    "WebKitGTK 605.1.15",
+  );
   assert.equal(shortenRenderer(null), null);
 });

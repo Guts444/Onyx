@@ -1,4 +1,8 @@
 mod epg;
+#[cfg(target_os = "linux")]
+mod linux_mpv;
+#[cfg(target_os = "linux")]
+mod linux_secrets;
 mod persistence;
 mod vod;
 
@@ -34,23 +38,63 @@ const M3U_URL_SECRET_SERVICE_PROD: &str = "Onyx M3U URL";
 const M3U_URL_SECRET_SERVICE_DEV: &str = "Onyx Dev M3U URL";
 const EPG_URL_SECRET_SERVICE_PROD: &str = "Onyx EPG URL";
 const EPG_URL_SECRET_SERVICE_DEV: &str = "Onyx Dev EPG URL";
-const XTREAM_SECRET_SERVICE: &str = if cfg!(debug_assertions) {
-    XTREAM_SECRET_SERVICE_DEV
-} else {
-    XTREAM_SECRET_SERVICE_PROD
-};
-const M3U_URL_SECRET_SERVICE: &str = if cfg!(debug_assertions) {
-    M3U_URL_SECRET_SERVICE_DEV
-} else {
-    M3U_URL_SECRET_SERVICE_PROD
-};
-const EPG_URL_SECRET_SERVICE: &str = if cfg!(debug_assertions) {
-    EPG_URL_SECRET_SERVICE_DEV
-} else {
-    EPG_URL_SECRET_SERVICE_PROD
-};
 const INVALID_M3U_URL_MESSAGE: &str = "The playlist URL is not valid.";
 const UNSUPPORTED_M3U_URL_SCHEME_MESSAGE: &str = "Only http and https playlist URLs are supported.";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeCapabilities {
+    os: &'static str,
+    player_backend: &'static str,
+    is_wayland: bool,
+}
+
+#[tauri::command]
+fn get_runtime_capabilities() -> RuntimeCapabilities {
+    #[cfg(target_os = "linux")]
+    {
+        let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && std::env::var("GDK_BACKEND").as_deref() != Ok("x11");
+        RuntimeCapabilities {
+            os: "linux",
+            player_backend: "linux-glarea",
+            is_wayland,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        RuntimeCapabilities {
+            os: "windows",
+            player_backend: "libmpv-plugin",
+            is_wayland: false,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        RuntimeCapabilities {
+            os: std::env::consts::OS,
+            player_backend: "libmpv-plugin",
+            is_wayland: false,
+        }
+    }
+}
+
+#[tauri::command]
+fn get_native_fullscreen(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        Ok(app.state::<linux_mpv::LinuxMpvState>().is_fullscreen())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| "Main window not found.".to_string())?;
+        window
+            .is_fullscreen()
+            .map_err(|error| format!("Could not read window fullscreen state: {error}"))
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -205,24 +249,136 @@ fn validate_source_id(source_id: &str) -> Result<(), String> {
     Err("The source id contains unsupported characters.".to_string())
 }
 
-fn map_secret_error(error: keyring::Error) -> String {
-    format!("Could not access the OS credential store: {error}")
+fn is_dev_secret_scope(identifier: &str, is_debug: bool) -> bool {
+    is_debug || identifier.ends_with(".dev")
 }
 
-fn get_xtream_secret_entry(source_id: &str) -> Result<keyring::Entry, String> {
-    validate_source_id(source_id)?;
-    keyring::Entry::new(XTREAM_SECRET_SERVICE, source_id).map_err(map_secret_error)
+fn xtream_secret_service(identifier: &str) -> &'static str {
+    if is_dev_secret_scope(identifier, cfg!(debug_assertions)) {
+        XTREAM_SECRET_SERVICE_DEV
+    } else {
+        XTREAM_SECRET_SERVICE_PROD
+    }
 }
 
-fn get_m3u_url_secret_entry(source_id: &str) -> Result<keyring::Entry, String> {
-    validate_source_id(source_id)?;
-    keyring::Entry::new(M3U_URL_SECRET_SERVICE, source_id).map_err(map_secret_error)
+fn m3u_url_secret_service(identifier: &str) -> &'static str {
+    if is_dev_secret_scope(identifier, cfg!(debug_assertions)) {
+        M3U_URL_SECRET_SERVICE_DEV
+    } else {
+        M3U_URL_SECRET_SERVICE_PROD
+    }
 }
 
-fn get_epg_url_secret_entry(source_id: &str) -> Result<keyring::Entry, String> {
+fn epg_url_secret_service(identifier: &str) -> &'static str {
+    if is_dev_secret_scope(identifier, cfg!(debug_assertions)) {
+        EPG_URL_SECRET_SERVICE_DEV
+    } else {
+        EPG_URL_SECRET_SERVICE_PROD
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn map_windows_secret_error(error: keyring::Error, redacted: bool) -> String {
+    if redacted {
+        "Could not access the OS credential store.".to_string()
+    } else {
+        format!("Could not access the OS credential store: {error}")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn get_windows_secret_entry(
+    service: &str,
+    source_id: &str,
+    redacted: bool,
+) -> Result<keyring::Entry, String> {
     validate_source_id(source_id)?;
-    keyring::Entry::new(EPG_URL_SECRET_SERVICE, source_id)
-        .map_err(|_| "Could not access the OS credential store.".to_string())
+    keyring::Entry::new(service, source_id)
+        .map_err(|error| map_windows_secret_error(error, redacted))
+}
+
+fn load_secret_sync(
+    service: &str,
+    source_id: &str,
+    redacted: bool,
+) -> Result<Option<String>, String> {
+    validate_source_id(source_id)?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = redacted;
+        linux_secrets::get_secret(service, source_id)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let entry = get_windows_secret_entry(service, source_id, redacted)?;
+        match entry.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(map_windows_secret_error(error, redacted)),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (service, source_id, redacted);
+        Err("OS credential storage is not implemented on this platform.".to_string())
+    }
+}
+
+fn save_secret_sync(
+    service: &str,
+    source_id: &str,
+    secret: &str,
+    redacted: bool,
+) -> Result<(), String> {
+    validate_source_id(source_id)?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = redacted;
+        linux_secrets::set_secret(service, source_id, secret)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        get_windows_secret_entry(service, source_id, redacted)?
+            .set_password(secret)
+            .map_err(|error| map_windows_secret_error(error, redacted))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (service, source_id, secret, redacted);
+        Err("OS credential storage is not implemented on this platform.".to_string())
+    }
+}
+
+fn delete_secret_sync(service: &str, source_id: &str, redacted: bool) -> Result<(), String> {
+    validate_source_id(source_id)?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = redacted;
+        linux_secrets::delete_secret(service, source_id)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let entry = get_windows_secret_entry(service, source_id, redacted)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(map_windows_secret_error(error, redacted)),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        let _ = (service, source_id, redacted);
+        Err("OS credential storage is not implemented on this platform.".to_string())
+    }
+}
+
+async fn run_secret_task<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|_| "Could not complete the OS credential store request.".to_string())?
 }
 
 fn validate_epg_url_for_storage(url: &str) -> Result<String, String> {
@@ -310,92 +466,70 @@ fn scrub_saved_source_value(value: &mut Value) {
 }
 
 #[tauri::command]
-fn load_xtream_password(source_id: String) -> Result<Option<String>, String> {
-    let entry = get_xtream_secret_entry(&source_id)?;
-
-    match entry.get_password() {
-        Ok(password) => Ok(Some(password)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(map_secret_error(error)),
-    }
+async fn load_xtream_password(app: AppHandle, source_id: String) -> Result<Option<String>, String> {
+    let service = xtream_secret_service(&app.config().identifier);
+    run_secret_task(move || load_secret_sync(service, &source_id, false)).await
 }
 
 #[tauri::command]
-fn save_xtream_password(source_id: String, password: String) -> Result<(), String> {
-    let entry = get_xtream_secret_entry(&source_id)?;
-
-    if password.is_empty() {
-        return match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(map_secret_error(error)),
-        };
-    }
-
-    entry.set_password(&password).map_err(map_secret_error)
+async fn save_xtream_password(
+    app: AppHandle,
+    source_id: String,
+    password: String,
+) -> Result<(), String> {
+    let service = xtream_secret_service(&app.config().identifier);
+    run_secret_task(move || {
+        if password.is_empty() {
+            delete_secret_sync(service, &source_id, false)
+        } else {
+            save_secret_sync(service, &source_id, &password, false)
+        }
+    })
+    .await
 }
 
 #[tauri::command]
-fn delete_xtream_password(source_id: String) -> Result<(), String> {
-    let entry = get_xtream_secret_entry(&source_id)?;
-
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(map_secret_error(error)),
-    }
+async fn delete_xtream_password(app: AppHandle, source_id: String) -> Result<(), String> {
+    let service = xtream_secret_service(&app.config().identifier);
+    run_secret_task(move || delete_secret_sync(service, &source_id, false)).await
 }
 
 #[tauri::command]
-fn load_m3u_url(source_id: String) -> Result<Option<String>, String> {
-    let entry = get_m3u_url_secret_entry(&source_id)?;
-    match entry.get_password() {
-        Ok(url) => Ok(Some(url)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(map_secret_error(error)),
-    }
+async fn load_m3u_url(app: AppHandle, source_id: String) -> Result<Option<String>, String> {
+    let service = m3u_url_secret_service(&app.config().identifier);
+    run_secret_task(move || load_secret_sync(service, &source_id, false)).await
 }
 
 #[tauri::command]
-fn save_m3u_url(source_id: String, url: String) -> Result<(), String> {
+async fn save_m3u_url(app: AppHandle, source_id: String, url: String) -> Result<(), String> {
     let validated_url = validate_m3u_url_for_storage(&url)?;
-    get_m3u_url_secret_entry(&source_id)?
-        .set_password(&validated_url)
-        .map_err(map_secret_error)
+    let service = m3u_url_secret_service(&app.config().identifier);
+    run_secret_task(move || save_secret_sync(service, &source_id, &validated_url, false)).await
 }
 
 #[tauri::command]
-fn delete_m3u_url(source_id: String) -> Result<(), String> {
-    let entry = get_m3u_url_secret_entry(&source_id)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(map_secret_error(error)),
-    }
+async fn delete_m3u_url(app: AppHandle, source_id: String) -> Result<(), String> {
+    let service = m3u_url_secret_service(&app.config().identifier);
+    run_secret_task(move || delete_secret_sync(service, &source_id, false)).await
 }
 
 #[tauri::command]
-fn load_epg_url(source_id: String) -> Result<Option<String>, String> {
-    let entry = get_epg_url_secret_entry(&source_id)?;
-    match entry.get_password() {
-        Ok(url) => Ok(Some(url)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Could not access the OS credential store.".to_string()),
-    }
+async fn load_epg_url(app: AppHandle, source_id: String) -> Result<Option<String>, String> {
+    let service = epg_url_secret_service(&app.config().identifier);
+    run_secret_task(move || load_secret_sync(service, &source_id, true)).await
 }
 
 #[tauri::command]
-fn save_epg_url(source_id: String, url: String) -> Result<(), String> {
-    let url = validate_epg_url_for_storage(&url)?;
-    get_epg_url_secret_entry(&source_id)?
-        .set_password(&url)
-        .map_err(|_| "Could not access the OS credential store.".to_string())
+async fn save_epg_url(app: AppHandle, source_id: String, url: String) -> Result<(), String> {
+    let validated_url = validate_epg_url_for_storage(&url)?;
+    let service = epg_url_secret_service(&app.config().identifier);
+    run_secret_task(move || save_secret_sync(service, &source_id, &validated_url, true)).await
 }
 
 #[tauri::command]
-fn delete_epg_url(source_id: String) -> Result<(), String> {
-    let entry = get_epg_url_secret_entry(&source_id)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Could not access the OS credential store.".to_string()),
-    }
+async fn delete_epg_url(app: AppHandle, source_id: String) -> Result<(), String> {
+    let service = epg_url_secret_service(&app.config().identifier);
+    run_secret_task(move || delete_secret_sync(service, &source_id, true)).await
 }
 
 fn normalize_playlist_url_input(raw_input: &str) -> Result<Url, String> {
@@ -1079,11 +1213,51 @@ async fn fetch_xtream_vod_details(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(epg::EpgState::default())
-        .manage(PlaylistOperationRegistry::default())
-        .plugin(tauri_plugin_libmpv::init())
+        .manage(PlaylistOperationRegistry::default());
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.plugin(tauri_plugin_libmpv::init());
+
+    #[cfg(target_os = "linux")]
+    let builder = builder
+        .manage(linux_mpv::LinuxMpvState::default())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = linux_mpv::attach_to_main_window(app.handle(), &window) {
+                    eprintln!("Onyx Linux libmpv setup warning: {error}");
+                }
+            }
+            Ok(())
+        });
+
+    builder
         .invoke_handler(tauri::generate_handler![
+            get_runtime_capabilities,
+            get_native_fullscreen,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_init,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_destroy,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_load_file,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_stop,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_seek,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_set_volume,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_set_mute,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_set_pause,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_set_subtitle,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_set_video_margin_ratio,
+            #[cfg(target_os = "linux")]
+            linux_mpv::linux_mpv_get_diagnostic_property,
             fetch_playlist_from_url,
             fetch_xtream_live_channels,
             fetch_xtream_vod_categories,
@@ -1117,10 +1291,9 @@ mod tests {
     use super::{
         choose_xtream_stream, http_status_message, is_xtream_login_url, scrub_saved_source_secrets,
         validate_epg_url_for_storage, validate_m3u_url_for_storage, XtreamChannelPayload,
-        EPG_URL_SECRET_SERVICE, EPG_URL_SECRET_SERVICE_DEV, EPG_URL_SECRET_SERVICE_PROD,
-        INVALID_M3U_URL_MESSAGE, M3U_URL_SECRET_SERVICE, M3U_URL_SECRET_SERVICE_DEV,
-        M3U_URL_SECRET_SERVICE_PROD, UNSUPPORTED_M3U_URL_SCHEME_MESSAGE, XTREAM_SECRET_SERVICE,
-        XTREAM_SECRET_SERVICE_DEV, XTREAM_SECRET_SERVICE_PROD,
+        EPG_URL_SECRET_SERVICE_DEV, EPG_URL_SECRET_SERVICE_PROD, INVALID_M3U_URL_MESSAGE,
+        M3U_URL_SECRET_SERVICE_DEV, M3U_URL_SECRET_SERVICE_PROD,
+        UNSUPPORTED_M3U_URL_SCHEME_MESSAGE, XTREAM_SECRET_SERVICE_DEV, XTREAM_SECRET_SERVICE_PROD,
     };
     use std::{
         io::{Read, Write},
@@ -1255,18 +1428,30 @@ mod tests {
         for (credential_type, entry) in [
             (
                 "M3U",
-                super::get_m3u_url_secret_entry("test:m3u-builder")
-                    .expect("M3U credential entry should build"),
+                super::get_windows_secret_entry(
+                    super::m3u_url_secret_service("com.guts444.onyx.dev"),
+                    "test:m3u-builder",
+                    false,
+                )
+                .expect("M3U credential entry should build"),
             ),
             (
                 "Xtream",
-                super::get_xtream_secret_entry("test:xtream-builder")
-                    .expect("Xtream credential entry should build"),
+                super::get_windows_secret_entry(
+                    super::xtream_secret_service("com.guts444.onyx.dev"),
+                    "test:xtream-builder",
+                    false,
+                )
+                .expect("Xtream credential entry should build"),
             ),
             (
                 "EPG",
-                super::get_epg_url_secret_entry("test:epg-builder")
-                    .expect("EPG credential entry should build"),
+                super::get_windows_secret_entry(
+                    super::epg_url_secret_service("com.guts444.onyx.dev"),
+                    "test:epg-builder",
+                    true,
+                )
+                .expect("EPG credential entry should build"),
             ),
         ] {
             assert!(
@@ -1279,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn secret_services_are_isolated_between_build_profiles_and_credential_types() {
+    fn secret_services_are_isolated_between_build_profiles_identifiers_and_credential_types() {
         let production = [
             M3U_URL_SECRET_SERVICE_PROD,
             XTREAM_SECRET_SERVICE_PROD,
@@ -1299,14 +1484,36 @@ mod tests {
         assert_ne!(XTREAM_SECRET_SERVICE_DEV, XTREAM_SECRET_SERVICE_PROD);
         assert_ne!(EPG_URL_SECRET_SERVICE_DEV, EPG_URL_SECRET_SERVICE_PROD);
 
+        // Debug builds always stay isolated from production credentials even if
+        // launched without the `.dev` identifier overlay; release builds follow
+        // the identifier.
+        assert!(super::is_dev_secret_scope("com.guts444.onyx", true));
+        assert!(super::is_dev_secret_scope("com.guts444.onyx.dev", true));
+        assert!(super::is_dev_secret_scope("com.guts444.onyx.dev", false));
+        assert!(!super::is_dev_secret_scope("com.guts444.onyx", false));
+
         if cfg!(debug_assertions) {
-            assert_eq!(M3U_URL_SECRET_SERVICE, M3U_URL_SECRET_SERVICE_DEV);
-            assert_eq!(XTREAM_SECRET_SERVICE, XTREAM_SECRET_SERVICE_DEV);
-            assert_eq!(EPG_URL_SECRET_SERVICE, EPG_URL_SECRET_SERVICE_DEV);
+            assert_eq!(
+                super::xtream_secret_service("com.guts444.onyx"),
+                XTREAM_SECRET_SERVICE_DEV
+            );
+            assert_eq!(
+                super::m3u_url_secret_service("com.guts444.onyx"),
+                M3U_URL_SECRET_SERVICE_DEV
+            );
+            assert_eq!(
+                super::epg_url_secret_service("com.guts444.onyx"),
+                EPG_URL_SECRET_SERVICE_DEV
+            );
         } else {
-            assert_eq!(M3U_URL_SECRET_SERVICE, M3U_URL_SECRET_SERVICE_PROD);
-            assert_eq!(XTREAM_SECRET_SERVICE, XTREAM_SECRET_SERVICE_PROD);
-            assert_eq!(EPG_URL_SECRET_SERVICE, EPG_URL_SECRET_SERVICE_PROD);
+            assert_eq!(
+                super::xtream_secret_service("com.guts444.onyx"),
+                XTREAM_SECRET_SERVICE_PROD
+            );
+            assert_eq!(
+                super::xtream_secret_service("com.guts444.onyx.dev"),
+                XTREAM_SECRET_SERVICE_DEV
+            );
         }
     }
 

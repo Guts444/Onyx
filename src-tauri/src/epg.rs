@@ -977,18 +977,50 @@ impl EpgDiskStore {
     }
 
     fn securely_delete(path: &Path) {
-        if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
-            if let Ok(length) = file.metadata().map(|metadata| metadata.len()) {
-                let zeros = [0_u8; 8192];
-                let mut remaining = length;
-                while remaining > 0 {
-                    let count = remaining.min(zeros.len() as u64) as usize;
-                    if file.write_all(&zeros[..count]).is_err() {
-                        break;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            if let Ok(mut file) = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+            {
+                if let Ok(meta) = file.metadata() {
+                    if meta.file_type().is_file()
+                        && meta.nlink() == 1
+                        && meta.len() <= MAX_EPG_CACHE_BYTES as u64
+                    {
+                        let zeros = [0_u8; 8192];
+                        let mut remaining = meta.len();
+                        while remaining > 0 {
+                            let count = remaining.min(zeros.len() as u64) as usize;
+                            if file.write_all(&zeros[..count]).is_err() {
+                                break;
+                            }
+                            remaining -= count as u64;
+                        }
+                        let _ = file.sync_all();
                     }
-                    remaining -= count as u64;
                 }
-                let _ = file.sync_all();
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if let Ok(meta) = fs::symlink_metadata(path) {
+                if meta.file_type().is_file() && meta.len() <= MAX_EPG_CACHE_BYTES as u64 {
+                    if let Ok(mut file) = OpenOptions::new().write(true).open(path) {
+                        let zeros = [0_u8; 8192];
+                        let mut remaining = meta.len();
+                        while remaining > 0 {
+                            let count = remaining.min(zeros.len() as u64) as usize;
+                            if file.write_all(&zeros[..count]).is_err() {
+                                break;
+                            }
+                            remaining -= count as u64;
+                        }
+                        let _ = file.sync_all();
+                    }
+                }
             }
         }
         let _ = fs::remove_file(path);
@@ -1156,12 +1188,14 @@ fn atomic_write_epg(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .ok_or_else(|| "The EPG cache path has no parent.".to_string())?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("Could not create the EPG cache directory: {error}"))?;
+    restrict_epg_directory_permissions(parent)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = parent.join(format!("{name}.tmp-{}", unique_epg_suffix()));
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        configure_private_epg_file(&mut options);
+        let mut file = options
             .open(&temporary)
             .map_err(|error| format!("Could not create a temporary EPG cache: {error}"))?;
         file.write_all(bytes)
@@ -1169,12 +1203,46 @@ fn atomic_write_epg(path: &Path, bytes: &[u8]) -> Result<(), String> {
         file.sync_all()
             .map_err(|error| format!("Could not flush the temporary EPG cache: {error}"))?;
         drop(file);
-        replace_epg_file(&temporary, path)
+        replace_epg_file(&temporary, path)?;
+        sync_epg_parent_directory(parent)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+#[cfg(unix)]
+fn configure_private_epg_file(options: &mut OpenOptions) {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+}
+
+#[cfg(not(unix))]
+fn configure_private_epg_file(_options: &mut OpenOptions) {}
+
+#[cfg(unix)]
+fn restrict_epg_directory_permissions(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .map_err(|error| format!("Could not restrict EPG cache directory permissions: {error}"))
+}
+
+#[cfg(not(unix))]
+fn restrict_epg_directory_permissions(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sync_epg_parent_directory(path: &Path) -> Result<(), String> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| format!("Could not flush the EPG cache directory: {error}"))
+}
+
+#[cfg(not(unix))]
+fn sync_epg_parent_directory(_path: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(not(windows))]

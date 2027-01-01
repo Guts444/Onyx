@@ -13,6 +13,21 @@ import { redactCredentials } from "../playlist/redaction.ts";
  * and every message is redacted before it reaches the UI, because raw reqwest
  * and keyring strings are now visible for the first time.
  */
+const OS_KEYRING_LOCKED_MARKER = "Could not access the OS keyring.";
+
+/**
+ * Formats an OS keyring rejection without leaking raw credentials or
+ * duplicating the retention suffix across nested catch boundaries.
+ */
+export function formatKeyringFailure(error: unknown, fallback: string): string {
+  const raw = typeof error === "string" ? error.trim() : error instanceof Error ? error.message.trim() : "";
+  if (raw.startsWith(OS_KEYRING_LOCKED_MARKER)) {
+    const suffix = "Existing saved data was kept.";
+    return raw.endsWith(suffix) ? raw : `${raw} ${suffix}`;
+  }
+  return fallback;
+}
+
 export function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) {
     const message = error.message.trim();

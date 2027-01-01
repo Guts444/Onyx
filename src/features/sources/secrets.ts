@@ -1,10 +1,13 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { SavedPlaylistSource } from "../../domain/sourceProfiles";
+import { formatKeyringFailure } from "../errors/messages.ts";
 import { enqueuePersistentWork } from "../../hooks/usePersistentState.ts";
 
 export const SAVED_SOURCES_PERSISTENCE_KEY = "iptv-player:saved-sources";
 const SOURCE_SECRET_DELETE_ERROR =
   "The saved source credential could not be removed. Existing saved data was kept.";
+const SOURCE_SECRET_SAVE_ERROR =
+  "Saved source changes could not be secured. Existing saved data was kept.";
 
 const browserPasswordStore = new Map<string, string>();
 const browserM3uUrlStore = new Map<string, string>();
@@ -48,16 +51,16 @@ export async function saveSourceSecretsBeforePersist(
     let existing: string | null;
     try {
       existing = await load(sourceId);
-    } catch {
-      const error = new Error("Saved source secret verification failed.");
+    } catch (cause) {
+      const error = new Error(formatKeyringFailure(cause, "Saved source secret verification failed."));
       Object.defineProperty(error, "persistenceStage", { value: "prepare-load" });
       throw error;
     }
     if (existing === secret) return;
     try {
       await save(sourceId, secret);
-    } catch {
-      const error = new Error("Changed source secret storage failed.");
+    } catch (cause) {
+      const error = new Error(formatKeyringFailure(cause, "Changed source secret storage failed."));
       Object.defineProperty(error, "persistenceStage", { value: "prepare-save" });
       throw error;
     }
@@ -71,10 +74,13 @@ export async function saveSourceSecretsBeforePersist(
     // edited. Metadata-only saves must not be coupled to another keyring read.
     return [];
   });
-  try {
-    await Promise.all(writes);
-  } catch (error) {
-    const safeError = new Error("Saved source changes could not be secured. Existing saved data was kept.");
+  const settlements = await Promise.allSettled(writes);
+  const firstRejected = settlements.find(
+    (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+  );
+  if (firstRejected) {
+    const error = firstRejected.reason;
+    const safeError = new Error(formatKeyringFailure(error, SOURCE_SECRET_SAVE_ERROR));
     if (error instanceof Error && "persistenceStage" in error) {
       Object.defineProperty(safeError, "persistenceStage", {
         value: (error as Error & { persistenceStage: string }).persistenceStage,
@@ -92,8 +98,8 @@ export async function saveXtreamPasswordBeforeCommit(
 ) {
   try {
     await enqueuePersistentWork(SAVED_SOURCES_PERSISTENCE_KEY, () => save(sourceId, password));
-  } catch {
-    throw new Error("Saved source changes could not be secured. Existing saved data was kept.");
+  } catch (error) {
+    throw new Error(formatKeyringFailure(error, SOURCE_SECRET_SAVE_ERROR));
   }
   commit();
 }
@@ -148,8 +154,8 @@ export async function deleteSourceSecretBeforeCommit(
 ) {
   try {
     await enqueuePersistentWork(SAVED_SOURCES_PERSISTENCE_KEY, () => removeSecret(source));
-  } catch {
-    throw new Error(SOURCE_SECRET_DELETE_ERROR);
+  } catch (error) {
+    throw new Error(formatKeyringFailure(error, SOURCE_SECRET_DELETE_ERROR));
   }
   commit();
 }

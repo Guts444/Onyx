@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Onyx
+GenericName=IPTV Player
+Comment=Local-first desktop IPTV player with Live TV, EPG, and VOD
+Exec=onyx
+Icon=onyx
+Terminal=false
+Categories=AudioVideo;Video;Player;TV;
+Keywords=iptv;tv;m3u;xtream;epg;mpv;video;stream;
+StartupNotify=true
+StartupWMClass=onyx

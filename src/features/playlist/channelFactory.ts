@@ -5,6 +5,7 @@ const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]+/g;
 const COLLAPSE_WHITESPACE = /\s+/g;
 const WINDOWS_PATH_PATTERN = /^[a-zA-Z]:[\\/]/;
 const UNC_PATH_PATTERN = /^\\\\/;
+const POSIX_PATH_PATTERN = /^\/(?!\/)[^\u0000\r\n]+$/;
 const ALLOWED_REMOTE_PROTOCOLS = new Set([
   "http:",
   "https:",
@@ -320,7 +321,9 @@ export function normalizeStreamReference(
 ) {
   const trimmedStream = stream.trim();
   const isFileSystemPath =
-    WINDOWS_PATH_PATTERN.test(trimmedStream) || UNC_PATH_PATTERN.test(trimmedStream);
+    WINDOWS_PATH_PATTERN.test(trimmedStream) ||
+    UNC_PATH_PATTERN.test(trimmedStream) ||
+    POSIX_PATH_PATTERN.test(trimmedStream);
 
   if (isFileSystemPath) {
     if (context.trust !== "trusted-local") {

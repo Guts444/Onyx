@@ -17,12 +17,6 @@
     "core:window:allow-scale-factor",
     "core:window:allow-current-monitor",
     "core:window:allow-is-maximized",
-    "core:window:allow-maximize",
-    "libmpv:allow-init",
-    "libmpv:allow-destroy",
-    "libmpv:allow-command",
-    "libmpv:allow-set-property",
-    "libmpv:allow-set-video-margin-ratio",
-    "libmpv:allow-get-property"
+    "core:window:allow-maximize"
   ]
 }

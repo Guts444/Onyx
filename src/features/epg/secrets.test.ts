@@ -213,3 +213,21 @@ test("mapping migration waits for sources, secrets, and late mappings hydration 
   assert.equal(migrationCount, 1);
   assert.deepStrictEqual(current, { "epg-a\u0001playlist-a": { "channel:one": "guide-one" } });
 });
+
+test("mapping migration is blocked when secret hydration failed and keyring errors stay actionable", async () => {
+  assert.equal(
+    canRunEpgMappingMigration({
+      epgSourcesHydrated: true,
+      epgSecretsHydrated: true,
+      savedEpgMappingsHydrated: true,
+      epgSecretHydrationFailed: true,
+    }),
+    false,
+  );
+  const lockedMessage = "Could not access the OS keyring. Unlock your desktop keyring and try again.";
+  const error = await saveEpgUrlsBeforePersist([source("epg-a", "https://guide.invalid/feed.xml")], async () => {
+    throw new Error(lockedMessage);
+  }).then(() => null, (reason: unknown) => reason);
+  assert.equal(error instanceof Error, true);
+  assert.match((error as Error).message, /Unlock your desktop keyring/);
+});

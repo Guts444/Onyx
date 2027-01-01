@@ -29,6 +29,8 @@ jobs:
       - name: Verify release metadata consistency
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python scripts/test-verify-release-version.py
           python scripts/test-set-release-version.py
           python scripts/test-extract-changelog.py
@@ -50,6 +52,8 @@ jobs:
       - name: Set up pinned Rust MSVC toolchain
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           rustup set profile minimal
           rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --component rustfmt,clippy --target x86_64-pc-windows-msvc
           rustup default 1.95.0-x86_64-pc-windows-msvc
@@ -65,6 +69,8 @@ jobs:
       - name: JavaScript tests, type check, build, and audit
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           npm test
           npm run check
           npm run build
@@ -73,12 +79,16 @@ jobs:
       - name: Fetch and verify immutable native dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           ./scripts/fetch-native-deps.ps1
           ./scripts/verify-native-deps.ps1
 
       - name: Rust formatting, tests, and Clippy
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo test --manifest-path src-tauri/Cargo.toml --locked --all-features --target x86_64-pc-windows-msvc
           cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-features --all-targets --target x86_64-pc-windows-msvc -- -D warnings
@@ -86,12 +96,16 @@ jobs:
       - name: Install and run pinned cargo-audit
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo install cargo-audit --version 0.22.2 --locked
           cargo audit --file src-tauri/Cargo.lock
 
       - name: Repository and generated-artifact secret scan
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python scripts/test-scan-repository-secrets.py
           python scripts/scan-repository-secrets.py --self-test
           python scripts/scan-repository-secrets.py dist
@@ -99,8 +113,10 @@ jobs:
       - name: Check patch whitespace
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           git diff --check
-          if (git rev-parse --verify HEAD^ 2>$null) { git diff --check HEAD^ HEAD }
+          if ([int](git rev-list --count HEAD) -gt 1) { git diff --check HEAD^ HEAD }
 
       - name: Compile Tauri release without bundling
         shell: pwsh

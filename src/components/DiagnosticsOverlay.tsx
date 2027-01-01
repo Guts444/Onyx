@@ -27,8 +27,10 @@ export function DiagnosticsOverlay({ sample, meta, onClose }: DiagnosticsOverlay
     sample.width !== null && sample.height !== null ? `${sample.width}x${sample.height}` : "—";
 
   async function copy() {
+    let ok = false;
     try {
       await navigator.clipboard.writeText(text);
+      ok = true;
     } catch {
       const area = document.createElement("textarea");
       area.value = text;
@@ -37,9 +39,14 @@ export function DiagnosticsOverlay({ sample, meta, onClose }: DiagnosticsOverlay
       area.style.opacity = "0";
       document.body.appendChild(area);
       area.select();
-      document.execCommand("copy");
+      try {
+        ok = document.execCommand("copy");
+      } catch {
+        ok = false;
+      }
       area.remove();
     }
+    if (!ok) return;
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
   }

@@ -1,10 +1,10 @@
 # Onyx
 
-Onyx is a local-first Windows IPTV player built with Tauri, React, TypeScript, and native `libmpv` playback.
+Onyx is a local-first desktop IPTV player built with Tauri, React, TypeScript, and native `libmpv` playback.
 
 It is meant for people who already have their own playlists, Xtream accounts, and XMLTV guide URLs, and want a desktop app that can keep large libraries usable without pushing their data through a cloud account.
 
-Windows is the primary supported platform.
+Windows and Linux (including Arch Linux / Omarchy on Wayland and Hyprland) are supported from this repository.
 
 ## Download
 
@@ -12,9 +12,17 @@ Windows is the primary supported platform.
 
 Install the supported Store release from the [Microsoft Store](https://apps.microsoft.com/detail/9NB7K3TRRKXT). The Store handles installation and future updates automatically.
 
-Standalone MSI and NSIS installers remain available from [GitHub Releases](https://github.com/Guts444/Onyx/releases).
+Standalone Windows installers (MSI and NSIS) and prebuilt Linux packages (Arch Linux / Omarchy `.pkg.tar.zst` and portable `.tar.gz`) are available from [GitHub Releases](https://github.com/Guts444/Onyx/releases).
 
-Release builds include the native playback dependencies. You do not need Node.js, Rust, or the mpv DLLs unless you are building Onyx from source.
+On Arch Linux / Omarchy, download the `.pkg.tar.zst` asset from [GitHub Releases](https://github.com/Guts444/Onyx/releases) and install it with:
+
+```bash
+sudo pacman -U ./onyx-iptv-*-x86_64.pkg.tar.zst
+```
+
+On other Linux distributions (with `mpv >= 0.38.0` and `webkit2gtk-4.1` installed), extract the `onyx-*-linux-x86_64.tar.gz` archive and run `./install.sh` to install Onyx into `~/.local`.
+
+Windows release builds include the native playback dependencies. You do not need Node.js, Rust, or the mpv DLLs unless you are building Onyx from source.
 
 Onyx uses the system Microsoft Edge WebView2 runtime. Windows 11 and current Windows 10 installs normally include it already, so the installer does not download or run the WebView2 bootstrapper.
 
@@ -70,7 +78,7 @@ Onyx has no cloud backend, analytics, telemetry, or account sync. Playlist, guid
 
 Local app state is stored by Tauri in the app local data directory. This includes credential-free source metadata, guide settings, favorites, recents, hidden groups, playback session data, volume, and credential-free playlist snapshots.
 
-Xtream passwords, remote M3U URLs, and EPG URLs are stored separately in Windows Credential Manager through the Rust `keyring` integration. Persisted state and cache identities do not use those URLs. At startup, Onyx hydrates the secrets into memory and migrates compatible legacy source, channel, cache, and EPG-mapping references to URL-free identifiers before safely rewriting them.
+Xtream passwords, remote M3U URLs, and EPG URLs are stored separately in the OS credential store (Windows Credential Manager on Windows, and the DH-encrypted Secret Service D-Bus keyring such as GNOME Keyring on Linux). Persisted state and cache identities do not use those URLs. At startup, Onyx hydrates the secrets into memory and migrates compatible legacy source, channel, cache, and EPG-mapping references to URL-free identifiers before safely rewriting them.
 
 App-state and EPG-cache writes are size-bounded, serialized, and atomically replaced with validated recovery backups. If a primary is corrupt, Onyx can recover a safe backup; invalid or credential-bearing legacy artifacts are quarantined or securely discarded according to their contents. A failed migration or credential-store operation keeps existing saved data rather than committing a partial change.
 
@@ -79,7 +87,7 @@ App-state and EPG-cache writes are size-bounded, serialized, and atomically repl
 - Playlist metadata is treated as untrusted text and rendered without HTML injection.
 - Stream URLs are normalized and restricted to supported protocols or local file paths.
 - Remote playlist and XMLTV guide imports are fetched in Rust to avoid browser CORS limitations and to enforce size limits.
-- Xtream passwords and remote M3U/EPG URLs are stored in Windows Credential Manager rather than browser storage, app-state JSON, or EPG cache JSON.
+- Xtream passwords and remote M3U/EPG URLs are stored in the OS credential store (Windows Credential Manager / Linux Secret Service) rather than browser storage, app-state JSON, or EPG cache JSON.
 - Persisted state uses URL-free source/cache identifiers and rejects credential-bearing playlist state at the backend boundary.
 - Production uses a restrictive CSP and a minimum Tauri IPC capability set; development has a separate identity, data directory, credential namespace, and explicit localhost-only CSP additions.
 - No shell execution is driven by playlist data.
@@ -102,7 +110,39 @@ App-state and EPG-cache writes are size-bounded, serialized, and atomically repl
 | --- | --- | --- |
 | ![Onyx Movies browser](docs/screenshots/vod-movies.png) | ![Onyx movie group visibility settings](docs/screenshots/vod-library-settings.png) | ![Onyx in-app guide describing Movies and TV Shows](docs/screenshots/user-guide-vod.png) |
 
-## Build From Source
+## Build On Linux (Omarchy / Arch)
+
+On Linux, Onyx embeds native `libmpv` directly onto a Wayland/X11 `GtkGLArea` underneath the transparent WebKitGTK window (no bundled binary wrapper DLL/SO required). System requirements:
+
+- `mpv >= 0.38.0` (`libmpv.so.2`)
+- `webkit2gtk-4.1`, `gtk3`, `dbus`, `libglvnd`, `pkgconf`
+- A running Secret Service keyring (for example `gnome-keyring`, pre-installed on Omarchy)
+- Node.js `24.18.x`, npm `11.16.x`, and Rust `1.95.x`
+
+Install Arch / Omarchy packages:
+
+```bash
+omarchy pkg add webkit2gtk-4.1 gtk3 dbus mpv pkgconf
+```
+
+Build, test, and install into `~/.local` (so Onyx appears in the Omarchy app launcher via `Super + Space`):
+
+```bash
+npm ci
+npm test
+npm run check
+cargo test --manifest-path src-tauri/Cargo.toml --locked
+npm run tauri -- build --no-bundle -- --locked
+./scripts/install-linux-local.sh
+```
+
+Or build and install a native Arch package directly from this checkout:
+
+```bash
+(cd packaging/arch && makepkg -si)
+```
+
+## Build From Source (Windows)
 
 The supported Windows x86-64 build is intentionally reproducible. Required versions are:
 

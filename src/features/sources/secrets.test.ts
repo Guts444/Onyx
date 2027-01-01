@@ -90,3 +90,44 @@ test("source secret comparison failures remain credential-free", async () => {
   );
   assert.equal((error as Error).message.includes("existing-password"), false);
 });
+
+test("Linux keyring errors are not duplicated and failing batches wait for sibling writes to settle", async () => {
+  let secondSettled = false;
+  const twoM3uSources = {
+    a: {
+      id: "a",
+      kind: "m3u_url" as const,
+      name: "A",
+      url: "https://provider.example/a.m3u",
+      enabled: true,
+      lastLoadedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    b: {
+      id: "b",
+      kind: "m3u_url" as const,
+      name: "B",
+      url: "https://provider.example/b.m3u",
+      enabled: true,
+      lastLoadedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  const locked = "Could not access the OS keyring. Unlock your desktop keyring and try again.";
+  const error = await saveSourceSecretsBeforePersist(twoM3uSources, {
+    loadXtreamPassword: async () => null,
+    saveXtreamPassword: async () => undefined,
+    loadM3uUrl: async (id) => {
+      if (id === "a") throw new Error(locked);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      secondSettled = true;
+      return "https://provider.example/b.m3u";
+    },
+    saveM3uUrl: async () => undefined,
+  }).then(() => null, (reason: unknown) => reason);
+
+  assert.equal(secondSettled, true);
+  assert.equal((error as Error).message, `${locked} Existing saved data was kept.`);
+});

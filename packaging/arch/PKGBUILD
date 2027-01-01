@@ -1,0 +1,66 @@
+# Local Arch Linux / Omarchy PKGBUILD for building Onyx directly from this git checkout.
+# Usage from the repository root:
+#   (cd packaging/arch && makepkg -si)
+#
+# For AUR or tagged release tarballs, generate a separate PKGBUILD post-tag with
+# the verified tarball SHA-256 so the tracked repo never embeds a circular hash.
+
+pkgname=onyx-iptv
+pkgver=0.9.0
+pkgrel=1
+pkgdesc='Local-first desktop IPTV player built with Tauri, React, and native libmpv'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Guts444/Onyx'
+license=('MIT')
+depends=(
+  'mpv>=1:0.38.0'
+  'webkit2gtk-4.1'
+  'gtk3'
+  'dbus'
+  'libglvnd'
+)
+makedepends=(
+  'rust'
+  'cargo'
+  'nodejs'
+  'npm'
+  'pkgconf'
+  'python'
+)
+optdepends=(
+  'gnome-keyring: Secret Service backend for storing Xtream passwords and playlist/EPG URLs'
+  'kwallet: KDE Secret Service backend'
+  'keepassxc: KeePassXC Secret Service backend'
+)
+provides=('onyx')
+conflicts=('onyx')
+options=('!debug')
+
+_repo_root="${startdir}/../.."
+
+pkgver() {
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"].replace("-", "."))' "${_repo_root}/package.json"
+}
+
+build() {
+  cd "${_repo_root}"
+  npm ci
+  npm run tauri -- build --no-bundle --ci -- --locked
+}
+
+check() {
+  cd "${_repo_root}"
+  npm test
+  npm run check
+  cargo test --manifest-path src-tauri/Cargo.toml --locked
+}
+
+package() {
+  cd "${_repo_root}"
+  install -Dm755 src-tauri/target/release/onyx "${pkgdir}/usr/bin/onyx"
+  install -Dm644 packaging/linux/onyx.desktop "${pkgdir}/usr/share/applications/onyx.desktop"
+  install -Dm644 src-tauri/icons/32x32.png "${pkgdir}/usr/share/icons/hicolor/32x32/apps/onyx.png"
+  install -Dm644 src-tauri/icons/128x128.png "${pkgdir}/usr/share/icons/hicolor/128x128/apps/onyx.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/onyx.png"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

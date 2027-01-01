@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { EpgSource } from "../../domain/epg.ts";
+import { formatKeyringFailure } from "../errors/messages.ts";
 import { enqueuePersistentWork } from "../../hooks/usePersistentState.ts";
 
 export const EPG_SOURCES_STORAGE_KEY = "iptv-player:epg-sources";
@@ -18,8 +19,14 @@ export function canRunEpgMappingMigration(readiness: {
   epgSourcesHydrated: boolean;
   epgSecretsHydrated: boolean;
   savedEpgMappingsHydrated: boolean;
+  epgSecretHydrationFailed?: boolean;
 }) {
-  return readiness.epgSourcesHydrated && readiness.epgSecretsHydrated && readiness.savedEpgMappingsHydrated;
+  return (
+    readiness.epgSourcesHydrated &&
+    readiness.epgSecretsHydrated &&
+    readiness.savedEpgMappingsHydrated &&
+    !readiness.epgSecretHydrationFailed
+  );
 }
 
 export async function loadEpgUrl(sourceId: string) {
@@ -43,12 +50,16 @@ export async function saveEpgUrlsBeforePersist(
   sources: readonly EpgSource[],
   save: SaveEpgUrl = saveEpgUrl,
 ) {
-  try {
-    await Promise.all(sources.flatMap((source) =>
+  const settlements = await Promise.allSettled(
+    sources.flatMap((source) =>
       source.url.trim().length > 0 ? [save(source.id, source.url)] : [],
-    ));
-  } catch {
-    throw new Error(EPG_SAVE_ERROR);
+    ),
+  );
+  const firstRejected = settlements.find(
+    (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+  );
+  if (firstRejected) {
+    throw new Error(formatKeyringFailure(firstRejected.reason, EPG_SAVE_ERROR));
   }
 }
 
@@ -152,8 +163,8 @@ export async function saveEpgUrlBeforeCommit(
 ) {
   try {
     await enqueuePersistentWork(EPG_SOURCES_STORAGE_KEY, () => save(sourceId, url));
-  } catch {
-    throw new Error(EPG_SAVE_ERROR);
+  } catch (error) {
+    throw new Error(formatKeyringFailure(error, EPG_SAVE_ERROR));
   }
   commit();
 }
@@ -165,8 +176,8 @@ export async function deleteEpgUrlBeforeCommit(
 ) {
   try {
     await enqueuePersistentWork(EPG_SOURCES_STORAGE_KEY, () => remove(sourceId));
-  } catch {
-    throw new Error(EPG_DELETE_ERROR);
+  } catch (error) {
+    throw new Error(formatKeyringFailure(error, EPG_DELETE_ERROR));
   }
   commit();
 }

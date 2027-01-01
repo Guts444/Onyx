@@ -125,5 +125,9 @@ export function shortenRenderer(renderer: string | null): string | null {
   if (edge) return `WebView2 ${edge[1]}`;
   const chrome = renderer.match(/Chrome\/([\d.]+)/);
   if (chrome) return `Chromium ${chrome[1]}`;
+  const webkit = renderer.match(/AppleWebKit\/([\d.]+)/);
+  if (webkit) {
+    return /Linux/i.test(renderer) ? `WebKitGTK ${webkit[1]}` : `WebKit ${webkit[1]}`;
+  }
   return renderer.slice(0, 40);
 }

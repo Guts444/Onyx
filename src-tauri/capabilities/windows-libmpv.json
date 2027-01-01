@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows-libmpv",
+  "description": "Windows libmpv plugin permissions for the Onyx main window",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "permissions": [
+    "libmpv:allow-init",
+    "libmpv:allow-destroy",
+    "libmpv:allow-command",
+    "libmpv:allow-set-property",
+    "libmpv:allow-set-video-margin-ratio",
+    "libmpv:allow-get-property"
+  ]
+}

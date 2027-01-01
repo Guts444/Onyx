@@ -64,7 +64,7 @@ function getPlayerCopy(player: MpvPlayerState, selectedChannel: Channel | null) 
 
   if (player.environment === "browser") {
     heading = "Native playback is disabled in browser preview";
-    body = "Use `npm run tauri dev` to test the real desktop app with libmpv.";
+    body = "Use `npm run tauri:dev` to test the real desktop app with libmpv.";
   } else if (player.initError) {
     heading = "Native player setup required";
     body = player.initError;

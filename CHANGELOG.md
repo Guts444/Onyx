@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0 - 2027-01-01
+
+- **Native Linux support (Arch Linux / Omarchy, Wayland & X11)** — Onyx now runs natively on Linux with embedded `libmpv` video rendered directly onto a hardware-accelerated `GtkGLArea` underneath the translucent UI, linking the system `libmpv.so.2` (`mpv >= 0.38.0`) with zero bundled shared libraries.
+- **Linux Secret Service integration** — Saved Xtream passwords, remote M3U URLs, and XMLTV EPG URLs are stored in your desktop keyring over DH-encrypted D-Bus Secret Service (such as `gnome-keyring`, `kwallet`, or `keepassxc`) instead of plain JSON files, with `0600` permissions on local EPG caches.
+- **Tiling-friendly windowing & fullscreen sync** — Linux builds use tile-friendly minimum window sizing (`720 x 520` for library views) and track native compositor fullscreen state so Wayland/Hyprland tiling and fullscreen toggles stay in sync with Onyx's player controls.
+- **Clean playback transitions** — Switching from Live TV to Movies or TV Shows, stopping playback, or loading a new title clears the video surface immediately so the previous frame never lingers behind the UI.
+- **Prebuilt Linux release packages** — GitHub Releases now ship an Arch Linux / Omarchy package (`onyx-iptv-*-x86_64.pkg.tar.zst`) and a portable Linux archive (`onyx-*-linux-x86_64.tar.gz`) alongside the Windows MSI and NSIS installers, all verified in one `SHA256SUMS` manifest.
+
 ## v0.8.0 - 2026-12-22
 
 - **Favorites for Movies and TV Shows** — Star a movie or series on its poster or details page, or right-click the poster to save it for later. Find your watchlist above the provider groups in each section.

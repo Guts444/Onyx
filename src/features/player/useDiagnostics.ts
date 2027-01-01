@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { getProperty } from "tauri-plugin-libmpv-api";
 import { version as appVersion } from "../../../package.json";
+import { getPlayerDiagnosticProperty } from "./backend";
 import type { MpvPlayerState } from "./mpv";
 import {
   DIAGNOSTIC_PROPERTIES,
@@ -67,7 +67,7 @@ export function useDiagnostics(
       }
       const results = await Promise.allSettled(
         DIAGNOSTIC_PROPERTIES.map((entry) =>
-          getProperty(entry.property, entry.format as "string"),
+          getPlayerDiagnosticProperty(entry.property, entry.format),
         ),
       );
       inFlight = false;
@@ -87,7 +87,7 @@ export function useDiagnostics(
       setValues(next);
     };
 
-    void getProperty("mpv-version", "string")
+    void getPlayerDiagnosticProperty("mpv-version", "string")
       .then((value) => {
         if (!cancelled) setMpvVersion(readText(value));
       })

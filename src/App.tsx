@@ -214,8 +214,11 @@ import {
 import {
   applyVodWindowedWindow,
   captureWindowSnapshot,
+  isLinuxDesktopHost,
   leaveVodWindow,
+  listenNativeFullscreen,
   maximizeWindow,
+  readNativeFullscreen,
   setLibraryWindowMinimum,
   setVodWindowedMinimum,
   setWindowPosition,
@@ -557,6 +560,7 @@ function App() {
   const [savedSourceSecretsHydrated, setSavedSourceSecretsHydrated] = useState(false);
   const [activeSourceSecretHydrated, setActiveSourceSecretHydrated] = useState(false);
   const [epgSecretsHydrated, setEpgSecretsHydrated] = useState(false);
+  const [epgSecretHydrationFailed, setEpgSecretHydrationFailed] = useState(false);
   const [epgStatusMessage, setEpgStatusMessage] = useState<string | null>(null);
   const [matcherChannel, setMatcherChannel] = useState<Channel | null>(null);
   const [guideNowMs, setGuideNowMs] = useState(() => Date.now());
@@ -954,14 +958,14 @@ function App() {
           expectedFingerprint: pending.expectedFingerprint,
           result: results[index],
         }));
+        const hadFailures = settlements.some((settlement) => settlement.result.status === "rejected");
         setEpgSources((currentSources) => {
           const hydrated = hydrateEpgSecrets(normalizeEpgSources(currentSources), settlements);
           if (hydrated.message) setMessage((currentMessage) => currentMessage ?? hydrated.message);
           return hydrated.sources;
         });
-      })
-      .finally(() => {
-        if (!cancelled) setEpgSecretsHydrated(true);
+        setEpgSecretHydrationFailed(hadFailures);
+        setEpgSecretsHydrated(true);
       });
     return () => { cancelled = true; };
   }, [epgSources, epgSourcesHydrated, setEpgSources, setSavedEpgMappings]);
@@ -973,6 +977,7 @@ function App() {
         epgSourcesHydrated,
         epgSecretsHydrated,
         savedEpgMappingsHydrated,
+        epgSecretHydrationFailed,
       })
     ) {
       return;
@@ -982,7 +987,13 @@ function App() {
       epgMappingMigrationReadyRef.current = true;
       return migratedMappings;
     });
-  }, [epgSecretsHydrated, epgSourcesHydrated, savedEpgMappingsHydrated, setSavedEpgMappings]);
+  }, [
+    epgSecretHydrationFailed,
+    epgSecretsHydrated,
+    epgSourcesHydrated,
+    savedEpgMappingsHydrated,
+    setSavedEpgMappings,
+  ]);
 
   useEffect(() => {
     if (
@@ -1077,8 +1088,7 @@ function App() {
     const fullscreenRevision = fullscreenStateRevisionRef.current;
 
     if (isTauri()) {
-      void getCurrentWindow()
-        .isFullscreen()
+      void readNativeFullscreen()
         .then((fullscreen) => {
           if (!cancelled && fullscreenStateRevisionRef.current === fullscreenRevision) {
             setIsFullscreen(fullscreen);
@@ -1154,36 +1164,56 @@ function App() {
 
     let cancelled = false;
     let timer: number | null = null;
+    let unlistenFullscreen: (() => void) | null = null;
+    const reconcile = (native: boolean) => {
+      if (cancelled) return;
+      if (native === (vodDisplay === "fullscreen")) return;
+      const revision = ++fullscreenStateRevisionRef.current;
+      if (cancelled || fullscreenStateRevisionRef.current !== revision) return;
+      if (!native) {
+        // A fullscreen exit the app did not start still needs the smaller
+        // minimum, or the window cannot be snapped while playback goes on.
+        vodWasWindowedRef.current = true;
+        void setVodWindowedMinimum().catch(() => undefined);
+      }
+      setVodDisplay(native ? "fullscreen" : "windowed");
+      setIsFullscreen(native);
+      schedulePlayerLayoutSync();
+    };
     const sync = () => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
         timer = null;
         try {
-          const native = await getCurrentWindow().isFullscreen();
-          if (cancelled) return;
-          if (native === (vodDisplay === "fullscreen")) return;
-          const revision = ++fullscreenStateRevisionRef.current;
-          if (cancelled || fullscreenStateRevisionRef.current !== revision) return;
-          if (!native) {
-            // A fullscreen exit the app did not start still needs the smaller
-            // minimum, or the window cannot be snapped while playback goes on.
-            vodWasWindowedRef.current = true;
-            void setVodWindowedMinimum().catch(() => undefined);
-          }
-          setVodDisplay(native ? "fullscreen" : "windowed");
-          setIsFullscreen(native);
-          schedulePlayerLayoutSync();
+          reconcile(await readNativeFullscreen());
         } catch {
           // Keep the last known state if the native window cannot be read.
         }
       }, 250);
     };
 
+    void listenNativeFullscreen((native) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      reconcile(native);
+    })
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten?.();
+        } else {
+          unlistenFullscreen = unlisten;
+        }
+      })
+      .catch(() => undefined);
+
     window.addEventListener("focus", sync);
     window.addEventListener("resize", sync);
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
+      unlistenFullscreen?.();
       window.removeEventListener("focus", sync);
       window.removeEventListener("resize", sync);
     };
@@ -1199,48 +1229,68 @@ function App() {
 
     let cancelled = false;
     let timer: number | null = null;
+    let unlistenFullscreen: (() => void) | null = null;
+    const reconcile = (native: boolean) => {
+      if (cancelled || liveViewTransitionRef.current) return;
+      const current: LiveDisplay = isFullscreen ? "fullscreen" : liveDisplay;
+      const next: LiveDisplay = native ? "fullscreen" : "windowed";
+      if (next === current) return;
+      const revision = ++fullscreenStateRevisionRef.current;
+      if (cancelled || fullscreenStateRevisionRef.current !== revision) return;
+      if (!native) {
+        // A fullscreen exit the app did not start drops to the windowed
+        // player: the channel keeps playing, and Esc or Guide still
+        // reaches the guide. Going straight to the guide would hide the
+        // video without the user asking.
+        liveWasWindowedRef.current = true;
+        const snapshot = liveWindowSnapshotRef.current;
+        if (snapshot) {
+          void applyVodWindowedWindow(snapshot)
+            .then(() => rememberPlayerEntry(livePlayerEntryRectRef))
+            .catch(() => undefined);
+        } else {
+          void setVodWindowedMinimum()
+            .then(() => rememberPlayerEntry(livePlayerEntryRectRef))
+            .catch(() => undefined);
+        }
+      }
+      commitLiveDisplay(next);
+    };
     const sync = () => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
         timer = null;
         if (liveViewTransitionRef.current) return;
         try {
-          const native = await getCurrentWindow().isFullscreen();
-          if (cancelled || liveViewTransitionRef.current) return;
-          const current: LiveDisplay = isFullscreen ? "fullscreen" : liveDisplay;
-          const next: LiveDisplay = native ? "fullscreen" : "windowed";
-          if (next === current) return;
-          const revision = ++fullscreenStateRevisionRef.current;
-          if (cancelled || fullscreenStateRevisionRef.current !== revision) return;
-          if (!native) {
-            // A fullscreen exit the app did not start drops to the windowed
-            // player: the channel keeps playing, and Esc or Guide still
-            // reaches the guide. Going straight to the guide would hide the
-            // video without the user asking.
-            liveWasWindowedRef.current = true;
-            const snapshot = liveWindowSnapshotRef.current;
-            if (snapshot) {
-              void applyVodWindowedWindow(snapshot)
-                .then(() => rememberPlayerEntry(livePlayerEntryRectRef))
-                .catch(() => undefined);
-            } else {
-              void setVodWindowedMinimum()
-                .then(() => rememberPlayerEntry(livePlayerEntryRectRef))
-                .catch(() => undefined);
-            }
-          }
-          commitLiveDisplay(next);
+          reconcile(await readNativeFullscreen());
         } catch {
           // Keep the last known state if the native window cannot be read.
         }
       }, 250);
     };
 
+    void listenNativeFullscreen((native) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      reconcile(native);
+    })
+      .then((unlisten) => {
+        if (cancelled) {
+          unlisten?.();
+        } else {
+          unlistenFullscreen = unlisten;
+        }
+      })
+      .catch(() => undefined);
+
     window.addEventListener("focus", sync);
     window.addEventListener("resize", sync);
     return () => {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
+      unlistenFullscreen?.();
       window.removeEventListener("focus", sync);
       window.removeEventListener("resize", sync);
     };
@@ -1625,6 +1675,10 @@ function App() {
     setSourceProgress({ phase: "Reading playlist", percent: null });
 
     try {
+      const MAX_LOCAL_PLAYLIST_BYTES = 128 * 1024 * 1024;
+      if (file.size > MAX_LOCAL_PLAYLIST_BYTES) {
+        throw new Error("The playlist file is larger than the 128 MB import limit.");
+      }
       const playlistText = await file.text();
       if (!canCommitSourceOperation(token)) return;
       setSourceProgress({ phase: "Identifying playlist", percent: null });
@@ -1711,7 +1765,7 @@ function App() {
     const result = await fullscreenHostOperationsRef.current.run(operation, async () => {
       if (isTauri()) {
         const appWindow = getCurrentWindow();
-        if ((await appWindow.isFullscreen()) !== nextFullscreen) {
+        if ((await isLinuxDesktopHost()) || (await readNativeFullscreen()) !== nextFullscreen) {
           await appWindow.setFullscreen(nextFullscreen);
         }
       } else if (!nextFullscreen && document.fullscreenElement) {
@@ -1745,6 +1799,10 @@ function App() {
   }
 
   async function restoreLibraryWindow(snapshot: WindowSnapshot | null, entry: WindowReading | null) {
+    if (await isLinuxDesktopHost()) {
+      await leaveVodWindow();
+      return;
+    }
     const current = await readWindowThenApplyMinimum({
       read: captureWindowSnapshot,
       applyMinimum: leaveVodWindow,
@@ -1789,7 +1847,7 @@ function App() {
       const completed = await runLiveViewTransition(plan, {
         isFullscreen: async () =>
           isTauri()
-            ? getCurrentWindow().isFullscreen()
+            ? readNativeFullscreen()
             : Boolean(document.fullscreenElement),
         setFullscreen: async (value) => {
           const applied = await applyHostFullscreenForRevision(value, fullscreenRevision);
@@ -2061,7 +2119,7 @@ function App() {
       // A title takes over a normal window. If the window is somehow still
       // fullscreen, leave it before the windowed minimum is applied.
       const nativeFullscreen = isTauri()
-        ? await getCurrentWindow().isFullscreen().catch(() => false)
+        ? await readNativeFullscreen().catch(() => false)
         : Boolean(document.fullscreenElement);
       if (nativeFullscreen) {
         if (!(await applyHostFullscreenForRevision(false, fullscreenRevision))) return;
@@ -3548,7 +3606,7 @@ function App() {
           if (!isCurrentRestore()) return;
         } else {
           const appWindow = getCurrentWindow();
-          const currentFullscreen = await appWindow.isFullscreen();
+          const currentFullscreen = await readNativeFullscreen();
           if (!isCurrentRestore()) return;
           if (shouldUseFullscreen) {
             // The first windowed session must be able to put the window back:

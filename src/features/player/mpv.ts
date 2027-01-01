@@ -1,20 +1,25 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import {
-  command,
-  destroy,
-  init,
-  listenEvents,
-  observeProperties,
-  setProperty,
-  setVideoMarginRatio,
-  type MpvObservableProperty,
-} from "tauri-plugin-libmpv-api";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Channel } from "../../domain/iptv";
 import { getErrorMessage } from "../errors/messages";
 import { redactCredentials } from "../playlist/redaction";
+import {
+  destroyPlayerBackend,
+  getRuntimeCapabilities,
+  initPlayerBackend,
+  listenPlayerEvents,
+  loadPlayerMedia,
+  observePlayerProperties,
+  seekPlayerMedia,
+  setPlayerMute,
+  setPlayerPause,
+  setPlayerSubtitle,
+  setPlayerVideoMarginRatio,
+  setPlayerVolume,
+  stopPlayerMedia,
+} from "./backend";
 import { calculateVideoMarginRatio, createLayoutSync, LAYOUT_TRAILING_SYNC_MS } from "./layout";
 import { clampSeekPosition, parseSubtitleTracks, type SubtitleTrack } from "./media";
 import { LatestPlaybackOperationCoordinator } from "./operations";
@@ -25,7 +30,6 @@ import {
   type RecoverySnapshot,
 } from "./recovery";
 import {
-  buildLoadfileArgs,
   nextSessionPosition,
   planMediaReload,
   resolveStatusForCacheState,
@@ -34,21 +38,6 @@ import {
 export const DEFAULT_PLAYER_VOLUME = 72;
 const RECOVERY_TICK_MS = 1_000;
 const END_FILE_GRACE_MS = 750;
-const OBSERVED_PROPERTIES = [
-  ["volume", "double"],
-  ["mute", "flag"],
-  ["width", "int64", "none"],
-  ["height", "int64", "none"],
-  ["estimated-vf-fps", "double", "none"],
-  ["container-fps", "double", "none"],
-  ["paused-for-cache", "flag"],
-  ["idle-active", "flag"],
-  ["eof-reached", "flag"],
-  ["duration", "double", "none"],
-  ["time-pos", "double", "none"],
-  ["pause", "flag"],
-  ["track-list", "node"],
-] as const satisfies ReadonlyArray<MpvObservableProperty>;
 
 export interface MpvPlayerState {
   environment: "tauri" | "browser";
@@ -137,9 +126,11 @@ function getMarginRatio(surface: HTMLElement) {
   });
 }
 
-function describeInitError(error: unknown) {
+function describeInitError(error: unknown, os: string) {
   const message = getErrorMessage(error, "Unknown initialization error.");
-
+  if (os === "linux") {
+    return `libmpv could not start. Make sure mpv 0.38+ (libmpv.so.2) and OpenGL drivers are installed. Original error: ${message}`;
+  }
   return `libmpv could not start. Review the mpv dependency setup, then place libmpv-wrapper.dll and libmpv-2.dll in src-tauri/lib/. Original error: ${message}`;
 }
 
@@ -191,7 +182,7 @@ export function useMpvPlayer(
     volume: initialVolumeRef.current,
     status: isNativeHost
       ? "Starting native player..."
-      : "Browser preview detected. Open the app with `npm run tauri dev` for native playback.",
+      : "Browser preview detected. Open the app with `npm run tauri:dev` for native playback.",
     error: null,
     initError: null,
     videoWidth: null,
@@ -211,7 +202,7 @@ export function useMpvPlayer(
     if (!surface) return false;
     const margin = getMarginRatio(surface);
     if (!margin) return false;
-    await setVideoMarginRatio(margin);
+    await setPlayerVideoMarginRatio(margin);
     return true;
   }
 
@@ -281,7 +272,7 @@ export function useMpvPlayer(
     if (result.action.type === "give-up") {
       // Holding a dead connection can block a one-connection account. Release
       // it, but do not report a user stop; the error above is the outcome.
-      void command("stop").catch(() => undefined);
+      void stopPlayerMedia().catch(() => undefined);
     }
   }
 
@@ -320,22 +311,15 @@ export function useMpvPlayer(
     let cancelled = false;
 
     async function startPlayer() {
+      let runtimeOs = "windows";
       try {
-        await init({
-          initialOptions: {
-            vo: "gpu-next",
-            hwdec: "auto-safe",
-            "keep-open": "yes",
-            "force-window": "yes",
-            idle: "yes",
-            osc: "no",
-          },
-          observedProperties: OBSERVED_PROPERTIES,
-        });
+        const caps = await getRuntimeCapabilities();
+        if (cancelled) return;
+        runtimeOs = caps.os;
 
-        initializedRef.current = true;
-
-        unlistenProperties = await observeProperties(OBSERVED_PROPERTIES, (event) => {
+        // Attach listeners before init so initial property emissions from
+        // linux_mpv_init are never missed.
+        const propUnlisten = await observePlayerProperties((event) => {
           if (cancelled) {
             return;
           }
@@ -343,17 +327,19 @@ export function useMpvPlayer(
           switch (event.name) {
             case "volume":
               if (typeof event.data === "number") {
+                const volume = clampVolume(event.data);
                 setState((currentState) => ({
                   ...currentState,
-                  volume: clampVolume(event.data),
+                  volume,
                 }));
               }
               break;
             case "mute":
               if (typeof event.data === "boolean") {
+                const muted = event.data;
                 setState((currentState) => ({
                   ...currentState,
-                  muted: event.data,
+                  muted,
                 }));
               }
               break;
@@ -383,12 +369,13 @@ export function useMpvPlayer(
             }
             case "paused-for-cache":
               if (typeof event.data === "boolean") {
-                applyRecovery(recoveryRef.current.bufferingChanged(event.data));
+                const buffering = event.data;
+                applyRecovery(recoveryRef.current.bufferingChanged(buffering));
                 setState((currentState) => ({
                   ...currentState,
-                  buffering: event.data,
+                  buffering,
                   status: resolveStatusForCacheState({
-                    buffering: event.data,
+                    buffering,
                     kind: currentMediaRef.current?.kind ?? currentState.playbackMode,
                     loading: currentState.loading,
                     idleActive: currentState.idleActive,
@@ -401,12 +388,13 @@ export function useMpvPlayer(
               break;
             case "idle-active":
               if (typeof event.data === "boolean" && !expectedStopRef.current) {
-                idleActiveRef.current = event.data;
+                const idleActive = event.data;
+                idleActiveRef.current = idleActive;
                 setState((currentState) => ({
                   ...currentState,
-                  idleActive: event.data,
+                  idleActive,
                   status:
-                    event.data && !userStoppedPlaybackRef.current && currentMediaRef.current
+                    idleActive && !userStoppedPlaybackRef.current && currentMediaRef.current
                       ? currentState.error
                         ? "Playback error"
                         : "Waiting for the stream..."
@@ -467,21 +455,22 @@ export function useMpvPlayer(
               break;
             case "pause":
               if (typeof event.data === "boolean") {
-                pausedRef.current = event.data;
-                if (!event.data) {
+                const paused = event.data;
+                pausedRef.current = paused;
+                if (!paused) {
                   userPausedRef.current = false;
                 }
-                applyRecovery(recoveryRef.current.pausedChanged(event.data, performance.now()));
+                applyRecovery(recoveryRef.current.pausedChanged(paused, performance.now()));
                 setState((currentState) => ({
                   ...currentState,
-                  paused: event.data,
+                  paused,
                   status:
                     currentMediaRef.current?.kind === "vod" &&
                     !currentState.loading &&
                     !currentState.buffering &&
                     !currentState.idleActive &&
                     currentState.error === null
-                      ? event.data
+                      ? paused
                         ? "Paused"
                         : "Playing"
                       : currentState.status,
@@ -499,7 +488,13 @@ export function useMpvPlayer(
           }
         });
 
-        unlistenEvents = await listenEvents((event) => {
+        if (cancelled) {
+          propUnlisten();
+          return;
+        }
+        unlistenProperties = propUnlisten;
+
+        const eventUnlisten = await listenPlayerEvents((event) => {
           if (cancelled) {
             return;
           }
@@ -533,7 +528,7 @@ export function useMpvPlayer(
               if (desiredPausedRef.current !== null && pausedRef.current !== desiredPausedRef.current) {
                 // Re-enforce intended pause state once the new file is loaded,
                 // in case keep-open EOF pause raced the pre-loadfile command.
-                void setProperty("pause", desiredPausedRef.current).catch(() => undefined);
+                void setPlayerPause(desiredPausedRef.current).catch(() => undefined);
               }
               if (!internalReloadRef.current) {
                 setState((currentState) => ({
@@ -605,7 +600,10 @@ export function useMpvPlayer(
               }
 
               if (event.reason === "error" || event.reason === "eof") {
-                scheduleEndFileCheck(event.reason, event.error);
+                scheduleEndFileCheck(
+                  event.reason,
+                  typeof event.error === "number" ? event.error : 0,
+                );
               }
               break;
             }
@@ -616,21 +614,37 @@ export function useMpvPlayer(
               }
               break;
             }
-            default:
+            case "render-error": {
+              readyRef.current = false;
+              setState((currentState) => ({
+                ...currentState,
+                ready: false,
+                initError: describeInitError(event.text, runtimeOs),
+                status: "Native player unavailable",
+              }));
               break;
+            }
           }
         });
-
-        await setProperty("volume", initialVolumeRef.current);
-
-        if (!cancelled) {
-          readyRef.current = true;
-          setState((currentState) => ({
-            ...currentState,
-            ready: true,
-            status: "Native player ready",
-          }));
+        if (cancelled) {
+          eventUnlisten();
+          return;
         }
+        unlistenEvents = eventUnlisten;
+
+        await initPlayerBackend(initialVolumeRef.current);
+        if (cancelled) {
+          void destroyPlayerBackend().catch(() => undefined);
+          return;
+        }
+        initializedRef.current = true;
+
+        readyRef.current = true;
+        setState((currentState) => ({
+          ...currentState,
+          ready: true,
+          status: "Native player ready",
+        }));
       } catch (error) {
         if (cancelled) {
           return;
@@ -639,7 +653,7 @@ export function useMpvPlayer(
         readyRef.current = false;
         setState((currentState) => ({
           ...currentState,
-          initError: describeInitError(error),
+          initError: describeInitError(error, runtimeOs),
           status: "Native player unavailable",
           ready: false,
         }));
@@ -661,7 +675,7 @@ export function useMpvPlayer(
       }
 
       if (initializedRef.current) {
-        void destroy().catch(() => {
+        void destroyPlayerBackend().catch(() => {
           // Best-effort cleanup during hot reload or shutdown.
         });
       }
@@ -700,7 +714,7 @@ export function useMpvPlayer(
         const margin = getMarginRatio(nextSurface);
         if (!margin) return;
 
-        void setVideoMarginRatio(margin).catch(() => {
+        void setPlayerVideoMarginRatio(margin).catch(() => {
           // Layout syncing is best-effort and can safely retry on the next event.
         });
       });
@@ -797,7 +811,7 @@ export function useMpvPlayer(
       setState((currentState) => ({
         ...currentState,
         idleActive: true,
-        status: "Use `npm run tauri dev` to test native playback.",
+        status: "Use `npm run tauri:dev` to test native playback.",
         error: null,
         videoWidth: null,
         videoHeight: null,
@@ -898,14 +912,13 @@ export function useMpvPlayer(
       // keep-open leaves pause=true at EOF and mpv preserves global pause across
       // loads. Pass pause=no/yes in loadfile options AND sync the global property
       // so both playing reloads and intentionally paused mid-title reloads stick.
-      await setProperty("pause", desiredPaused).catch(() => undefined);
+      await setPlayerPause(desiredPaused).catch(() => undefined);
       applyRecovery(recoveryRef.current.pausedChanged(desiredPaused, performance.now()));
       ourLoadRef.current = true;
       expectedStopRef.current = true;
-      const args = buildLoadfileArgs(stream, { startAt, paused: desiredPaused });
       const result = await playbackOperationsRef.current.run(operation, async () => {
-        await command("loadfile", args);
-        await setProperty("pause", desiredPaused).catch(() => undefined);
+        await loadPlayerMedia(stream, { startAt, paused: desiredPaused });
+        await setPlayerPause(desiredPaused).catch(() => undefined);
         return true;
       });
       return result === true;
@@ -995,7 +1008,7 @@ export function useMpvPlayer(
 
     try {
       const result = await playbackOperationsRef.current.run(operation, async () => {
-        await command("stop");
+        await stopPlayerMedia();
         return true;
       });
       if (result !== true) return;
@@ -1061,7 +1074,7 @@ export function useMpvPlayer(
     }
 
     try {
-      await setProperty("mute", !state.muted);
+      await setPlayerMute(!state.muted);
     } catch (error) {
       setState((currentState) => ({
         ...currentState,
@@ -1082,7 +1095,7 @@ export function useMpvPlayer(
     desiredPausedRef.current = null;
     pausedRef.current = nextPaused;
     try {
-      await setProperty("pause", nextPaused);
+      await setPlayerPause(nextPaused);
     } catch (error) {
       setState((currentState) => ({
         ...currentState,
@@ -1098,19 +1111,19 @@ export function useMpvPlayer(
     }
     vodCompletedRef.current = false;
     applyRecovery(recoveryRef.current.seek(performance.now()));
-    await command("seek", [seconds, "relative+exact"]);
+    await seekPlayerMedia(seconds, "relative+exact");
   }
 
   async function seekAbsolute(seconds: number) {
     if (!isNativeHost || !state.ready || state.playbackMode !== "vod") return;
     vodCompletedRef.current = false;
     applyRecovery(recoveryRef.current.seek(performance.now()));
-    await command("seek", [clampSeekPosition(seconds, state.duration), "absolute+exact"]);
+    await seekPlayerMedia(clampSeekPosition(seconds, state.duration), "absolute+exact");
   }
 
   async function setSubtitleTrack(trackId: number | null) {
     if (!isNativeHost || !state.ready || state.playbackMode !== "vod") return;
-    await setProperty("sid", trackId ?? "no");
+    await setPlayerSubtitle(trackId);
   }
 
   async function setVolumeLevel(volume: number) {
@@ -1119,7 +1132,7 @@ export function useMpvPlayer(
     }
 
     try {
-      await setProperty("volume", clampVolume(volume));
+      await setPlayerVolume(clampVolume(volume));
     } catch (error) {
       setState((currentState) => ({
         ...currentState,

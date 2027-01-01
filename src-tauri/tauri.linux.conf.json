@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "Onyx",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 520,
+        "center": true,
+        "transparent": true
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["deb"],
+    "resources": [],
+    "linux": {
+      "deb": {
+        "depends": [
+          "libmpv2 (>= 0.38.0)",
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libdbus-1-3"
+        ]
+      }
+    }
+  }
+}
